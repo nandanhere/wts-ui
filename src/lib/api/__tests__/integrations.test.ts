@@ -155,8 +155,9 @@ void describe("fetchIntegrationsManifest", { concurrency: 1 }, () => {
     strictEqual(result.workspaceName, "signal-test");
     ok(capturedInit, "fetch init should exist");
     // Must pass the exact same AbortSignal (identity, not just properties)
+    const init = capturedInit as RequestInit | undefined;
     strictEqual(
-      capturedInit!.signal,
+      init?.signal,
       controller.signal,
       "AbortSignal identity must be preserved"
     );

@@ -13,11 +13,16 @@ const updateEvents = vi.hoisted(() => ({
   handler: null as null | ((event: { payload: unknown }) => void),
   unlisten: vi.fn(),
   listen: vi.fn(async (
-    _event: string,
+    event: string,
     handler: (event: { payload: unknown }) => void,
   ) => {
-    updateEvents.handler = handler;
-    return updateEvents.unlisten;
+    // Other app listeners (for example desktop notifications) use the
+    // same Tauri event API; only keep the update-progress handler.
+    if (event === "wts://update-progress") {
+      updateEvents.handler = handler;
+      return updateEvents.unlisten;
+    }
+    return () => {};
   }),
 }));
 
@@ -209,11 +214,13 @@ describe("WTS app updates", () => {
     const rendered = render(
       <App initialPath="/updates" workspaceClient={fake.client} />,
     );
-    await waitFor(() => expect(fake.downloadAndInstallUpdate).toHaveBeenCalledOnce());
+    // The full App mount is slow in the test environment; allow more
+    // than the default 1s waitFor budget for these two observations.
+    await waitFor(() => expect(fake.downloadAndInstallUpdate).toHaveBeenCalledOnce(), { timeout: 10_000 });
     await waitFor(() => expect(updateEvents.listen).toHaveBeenCalledWith(
       "wts://update-progress",
       expect.any(Function),
-    ));
+    ), { timeout: 10_000 });
 
     act(() => {
       updateEvents.handler?.({

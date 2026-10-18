@@ -4,7 +4,7 @@
  */
 
 import { describe, it } from "node:test";
-import { ok, strictEqual } from "node:assert";
+import { ok, strictEqual, throws } from "node:assert";
 import { parseJSONC } from "../jsonc";
 
 void describe("parseJSONC", () => {
@@ -77,7 +77,7 @@ void describe("parseJSONC", () => {
   });
 
   void it("throws on invalid JSON after cleaning", () => {
-    ok.throws(() => parseJSONC("{invalid}"));
+    throws(() => parseJSONC("{invalid}"));
   });
 
   void it("handles strings containing slashes (URLs)", () => {

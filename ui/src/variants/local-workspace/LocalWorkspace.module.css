@@ -138,8 +138,8 @@
   display: grid;
   width: 26px;
   height: 26px;
-  color: #fff;
-  background: linear-gradient(135deg, #3b82f6, #6366f1);
+  color: var(--wts-on-accent);
+  background: var(--wts-accent);
   border-radius: 7px;
   place-items: center;
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08) inset;
@@ -353,7 +353,7 @@
   border: 1px solid var(--wts-line);
   border-radius: 4px;
   font-family: var(--wts-font-sans);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 600;
 }
 

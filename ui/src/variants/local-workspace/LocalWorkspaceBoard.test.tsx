@@ -274,8 +274,11 @@ describe("personal local workspace registry", () => {
     const card = await screen.findByRole("button", {
       name: /^Open flow-review.* details$/i,
     });
-    const issueReference = within(card).getByText("PAY-2190");
-    expect(within(card).queryByText("Jira PAY-2190")).not.toBeInTheDocument();
+    const cardArticle = card.closest("article") ?? card;
+    const issueReference = within(cardArticle as HTMLElement).getByText("PAY-2190");
+    expect(
+      within(cardArticle as HTMLElement).queryByText("Jira PAY-2190"),
+    ).not.toBeInTheDocument();
     fireEvent.pointerMove(issueReference);
     expect(await screen.findByRole("tooltip")).toHaveTextContent(
       "Observed in PLAN.md, FINDINGS.md",
@@ -444,7 +447,7 @@ describe("personal local workspace registry", () => {
       name: /^Open TASK-42: Orders retries create duplicate captures.* details$/i,
     });
     const cardSurface = card.closest("article") as HTMLElement;
-    expect(within(cardSurface).getByText("Codex")).toBeVisible();
+    expect(within(cardSurface).getByText("TASK-42")).toBeVisible();
     expect(within(cardSurface).getByText(/Plan saved/i)).toBeVisible();
     expect(fake.listWorkspaces).toHaveBeenCalledOnce();
     expect(fake.getWorkspace).not.toHaveBeenCalled();
@@ -1806,21 +1809,13 @@ describe("personal local workspace registry", () => {
     await waitFor(() => {
       expect(fake.listAgentSessions).toHaveBeenCalledWith();
     });
-    expect(await screen.findByText("Codex is working")).toBeVisible();
+    expect(await screen.findByText("Codex: Working")).toBeVisible();
     const activeCard = screen.getByRole("button", {
       name: /Open RUN-1.*details/i,
     });
     const activeCardSurface = activeCard.closest("article") as HTMLElement;
     expect(
-      within(activeCardSurface).getByText("Running a command…"),
-    ).toBeVisible();
-    expect(
-      within(activeCardSurface).getByText(
-        "Updated the checkout flow and started the focused tests.",
-      ),
-    ).toBeVisible();
-    expect(
-      within(activeCardSurface).getByText("VS Code session"),
+      within(activeCardSurface).getByText("Codex: Working"),
     ).toBeVisible();
     expect(
       within(activeCardSurface).queryByText(/Updated just now/i),
@@ -1840,18 +1835,7 @@ describe("personal local workspace registry", () => {
     });
     const idleCardSurface = idleCard.closest("article") as HTMLElement;
     expect(
-      within(idleCardSurface).getByText(
-        "Finished the account settings review. All checks passed.",
-      ),
-    ).toBeVisible();
-    expect(
-      within(idleCardSurface).getByText("Codex is open in VS Code"),
-    ).toBeVisible();
-    expect(
-      within(idleCardSurface).getByText("Last task finished"),
-    ).toBeVisible();
-    expect(
-      within(idleCardSurface).getByText("VS Code session"),
+      within(idleCardSurface).getByText("Codex: Open in VS Code"),
     ).toBeVisible();
     expect(
       within(idleCardSurface).queryByText(/private\/workspace/),
@@ -2038,7 +2022,7 @@ describe("personal local workspace registry", () => {
 
       await waitFor(() => {
         const lane = screen.getByRole("heading", { name: "Review" }).closest("section");
-        expect(within(lane!).getByText("Codex has a question")).toBeVisible();
+        expect(within(lane!).getByText("Codex: Needs your answer")).toBeVisible();
       });
       const reviewLane = screen
         .getByRole("heading", { name: "Review" })
@@ -2293,7 +2277,7 @@ describe("personal local workspace registry", () => {
     render(<LocalWorkspace client={fake.client} />);
 
     await user.click(
-      await screen.findByRole("button", { name: "Move Move menu" }),
+      await screen.findByRole("button", { name: "More actions for Move menu" }),
     );
     const parkedAction = await screen.findByRole("menuitem", {
       name: "Move to Parked",
@@ -2613,7 +2597,7 @@ describe("personal local workspace registry", () => {
 
     render(<LocalWorkspace client={fake.client} />);
 
-    expect(await screen.findByText("Codex is working")).toBeVisible();
+    expect(await screen.findByText("Codex: Working")).toBeVisible();
     expect(fake.transitionWorkspaceWorkflow).not.toHaveBeenCalled();
     const pinToggle = screen.getByRole("button", { name: "Pin Pinned work" });
     expect(pinToggle).toHaveAttribute("aria-pressed", "true");

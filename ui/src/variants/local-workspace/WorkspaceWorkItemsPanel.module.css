@@ -271,7 +271,7 @@
   flex: 0 0 auto;
   border-radius: 5px;
   padding: 0;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 750;
   place-items: center;
 }
@@ -332,7 +332,7 @@
 
 .deliveryStatus {
   color: var(--wts-blue);
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 650;
   white-space: nowrap;
 }
@@ -457,7 +457,7 @@
 .formGrid legend {
   padding: 0 4px;
   color: var(--wts-faint);
-  font-size: 11px;
+  font-size: 12px;
 }
 
 .formGrid fieldset label {

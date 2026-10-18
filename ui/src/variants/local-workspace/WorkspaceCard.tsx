@@ -189,6 +189,24 @@ export const WorkspaceCard = memo(function WorkspaceCard({
         </header>
 
         <div className={styles.cardContext}>
+          {workspace.observedWorkItems.map((item) => (
+            <InfoTooltip
+              key={item.issueKey}
+              content={
+                item.sourceFiles.length > 0
+                  ? "Observed in " + item.sourceFiles.join(", ")
+                  : undefined
+              }
+            >
+              <span
+                className={styles.issueKey}
+                role="note"
+                tabIndex={0}
+              >
+                {item.issueKey}
+              </span>
+            </InfoTooltip>
+          ))}
           {primaryMergeRequest ? (
             <span className={styles.cardDelivery} data-status={primaryMergeRequest.status}>
               <Glyph name="branch" size={13} />

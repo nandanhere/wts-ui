@@ -4,7 +4,7 @@
  */
 
 import { describe, it, after } from "node:test";
-import { ok, strictEqual, deepEqual } from "node:assert";
+import { ok, strictEqual, deepEqual, throws } from "node:assert";
 import { writeFileSync, unlinkSync, mkdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { tmpdir } from "node:os";
@@ -64,11 +64,11 @@ void describe("loadWorkspaceFile", () => {
   });
 
   void it("throws on missing file", () => {
-    ok.throws(() => loadWorkspaceFile(missingFile), /not found/);
+    throws(() => loadWorkspaceFile(missingFile), /not found/);
   });
 
   void it("throws on invalid JSON", () => {
-    ok.throws(() => loadWorkspaceFile(badJson));
+    throws(() => loadWorkspaceFile(badJson));
   });
 
   void it("handles string-form folder entries", () => {

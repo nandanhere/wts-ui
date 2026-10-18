@@ -5041,6 +5041,9 @@ export function LocalWorkspace({
     key: string;
   } | null>(null);
   const workspaceActionGenerationRef = useRef(0);
+  const lastResetWorkspaceIdRef = useRef("");
+  const selectedWorkspaceIdRef = useRef("");
+  const workspaceActionErrorCodeRef = useRef("");
   const setupRecoveryPendingRef = useRef(new Set<string>());
   // WTS reviews and creates each saved plan one time without a click. A failed or blocked attempt waits for the user.
   const automaticSetupAttemptsRef = useRef(new Set<string>());
@@ -5586,6 +5589,12 @@ export function LocalWorkspace({
   const selectedWorkspace = selectedId
     ? workspaces.find((workspace) => workspace.id === selectedId)
     : workspaces[0];
+  useEffect(() => {
+    selectedWorkspaceIdRef.current = selectedWorkspace?.id ?? "";
+  }, [selectedWorkspace?.id]);
+  useEffect(() => {
+    workspaceActionErrorCodeRef.current = workspaceActionErrorCode;
+  }, [workspaceActionErrorCode]);
   const listedDeepLink = Boolean(
     initialWorkspaceId &&
     workspaces.some((workspace) => workspace.id === initialWorkspaceId),
@@ -5761,10 +5770,17 @@ export function LocalWorkspace({
       }
       return result;
     }).then((materialization) => {
-        if (
-          !current ||
-          actionGeneration !== workspaceActionGenerationRef.current
-        ) {
+        if (!current) return;
+        if (actionGeneration !== workspaceActionGenerationRef.current) {
+          // An unrelated refresh superseded this load. Adopt the cached
+          // snapshot for the still-selected workspace, unless a workspace
+          // action has failed in the meantime and owns the state.
+          if (selectedWorkspaceIdRef.current !== workspaceId) return;
+          if (workspaceActionErrorCodeRef.current !== "") return;
+          const latest = materializationCache.get(workspaceId);
+          if (latest === undefined) return;
+          setWorkspaceMaterialization(latest);
+          setWorkspaceActionState(latest ? "materialized" : "idle");
           return;
         }
         setWorkspaceMaterialization(materialization);
@@ -7091,7 +7107,12 @@ export function LocalWorkspace({
 
   const resetOperationalState = (workspace: Workspace) => {
     const cached = materializationCache.get(workspace.id) ?? null;
-    workspaceActionGenerationRef.current += 1;
+    // Re-selecting the same workspace must not invalidate its
+    // in-flight materialization load; only a workspace switch does.
+    if (lastResetWorkspaceIdRef.current !== workspace.id) {
+      workspaceActionGenerationRef.current += 1;
+      lastResetWorkspaceIdRef.current = workspace.id;
+    }
     setReviewRepositoryId(navigationCache.get(workspace.id)?.repositoryId ?? "");
     setWorkspaceCommandState("idle");
     setWorkspaceActionState(cached ? "materialized" : "idle");
@@ -8336,7 +8357,7 @@ export function LocalWorkspace({
         digest,
         removalKeyRef.current.key,
         deleteProtectedPaths,
-        workspaceBackupFolder,
+        workspaceBackupFolder || undefined,
       );
       if (generation !== removalGenerationRef.current) return;
       if (result.workspaceId !== workspaceId) {

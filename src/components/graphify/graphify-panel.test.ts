@@ -20,7 +20,6 @@ function makeStatus(
   overrides: Partial<GraphifyStatus> & { repoId: string }
 ): GraphifyStatus {
   return {
-    repoId: overrides.repoId,
     repoRoot: `/repos/${overrides.repoId}`,
     graphifyCliAvailable: false,
     available: false,

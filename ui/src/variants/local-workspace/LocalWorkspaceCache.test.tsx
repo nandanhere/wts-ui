@@ -37,7 +37,7 @@ describe("workspace return state", () => {
     let rejectPlacement!: (error: Error) => void;
     fake.placeWorkspaceOnBoard.mockReturnValue(new Promise((_resolve, reject) => { rejectPlacement = reject; }));
     render(<LocalWorkspace client={fake.client} />);
-    await user.click(await screen.findByRole("button", { name: "Move TASK-42" }));
+    await user.click(await screen.findByRole("button", { name: "More actions for TASK-42" }));
     await user.click(await screen.findByRole("menuitem", { name: "Move to Parked" }));
     await user.click(screen.getByRole("button", { name: /^Open TASK-99.* details$/i }));
     await act(async () => { rejectPlacement(new WorkspaceClientError("The saved placement changed.", { code: "workspace_workflow_conflict" })); });
@@ -57,6 +57,7 @@ describe("workspace return state", () => {
     expect(screen.queryByText(/workspace setup has not run/)).not.toBeInTheDocument();
     expect(screen.queryByText(/plan loaded from the local registry/)).not.toBeInTheDocument();
     expect(screen.queryByText("Opening the local workspace registry…")).not.toBeInTheDocument();
+    await waitFor(() => expect(fake.getWorkspaceMaterialization).toHaveBeenCalled());
     await act(async () => { pending.resolve(assistantMaterialization(workspace)); });
     expect(await screen.findByLabelText("Workspace facts")).toBeVisible();
     expect(screen.queryByText(/workspace setup has not run/)).not.toBeInTheDocument();

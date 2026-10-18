@@ -4137,6 +4137,7 @@ describe("Tauri workspace client", () => {
           effectDigest: removalPreflight.effectDigest,
           idempotencyKey: "remove-tauri",
           deleteProtectedPaths: true,
+          backupFolder: null,
         },
       ],
     ]);

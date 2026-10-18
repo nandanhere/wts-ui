@@ -44,7 +44,7 @@ function mockFetch(
 void describe("fetchGraphifyStatus", () => {
   void it("sends GET to /api/graphify with encoded workspace path", async () => {
     const fn = mockFetch({ repos: {}, errors: [] });
-    global.fetch = fn;
+    global.fetch = fn as unknown as typeof fetch;
 
     const result = await fetchGraphifyStatus("/path/to/test.code-workspace");
 
@@ -57,14 +57,14 @@ void describe("fetchGraphifyStatus", () => {
   });
 
   void it("throws on non-200 response", async () => {
-    global.fetch = mockFn(() =>
+    setFetchMock(mockFn(() =>
       Promise.resolve(
         new Response(JSON.stringify({ error: "Bad workspace" }), {
           status: 400,
           headers: { "Content-Type": "application/json" },
         })
       )
-    );
+    ));
 
     await rejects(
       () => fetchGraphifyStatus("/bad/path"),
@@ -79,7 +79,7 @@ void describe("fetchGraphifyStatus", () => {
 
 void describe("fetchGraphifyStatusForRepo", () => {
   void it("returns null for unknown repo ID", async () => {
-    global.fetch = mockFetch({ repos: {}, errors: [] });
+    setFetchMock(mockFetch({ repos: {}, errors: [] }));
     const result = await fetchGraphifyStatusForRepo("/ws", "unknown-id");
     strictEqual(result, null);
   });
@@ -100,10 +100,10 @@ void describe("fetchGraphifyStatusForRepo", () => {
       staleness: { status: "unknown" as const, lastGraphCommitDate: null, lastRepoCommitDate: null, graphMtime: null },
       capabilities: { operations: ["wiki" as const] },
     };
-    global.fetch = mockFetch({
+    setFetchMock(mockFetch({
       repos: { "my-repo": mockStatus },
       errors: [],
-    });
+    }));
 
     const result = await fetchGraphifyStatusForRepo("/ws", "my-repo");
     ok(result !== null);
@@ -119,7 +119,7 @@ void describe("fetchGraphifyStatusForRepo", () => {
 void describe("fetchGraphMeta", () => {
   void it("sends GET with op=meta", async () => {
     const fn = mockFetch({ repoId: "r", meta: { nodeCount: 10, linkCount: 5, communityCount: 2, sizeBytes: 1000 } });
-    global.fetch = fn;
+    global.fetch = fn as unknown as typeof fetch;
 
     const result = await fetchGraphMeta("r");
     strictEqual(result.repoId, "r");
@@ -132,7 +132,7 @@ void describe("fetchGraphMeta", () => {
 void describe("fetchGraphHtmlUrl", () => {
   void it("sends GET with op=open-html", async () => {
     const fn = mockFetch({ repoId: "r", url: "file:///graph.html" });
-    global.fetch = fn;
+    global.fetch = fn as unknown as typeof fetch;
 
     const result = await fetchGraphHtmlUrl("r");
     strictEqual(result.url, "file:///graph.html");
@@ -144,7 +144,7 @@ void describe("fetchGraphHtmlUrl", () => {
 void describe("fetchWikiSnippet", () => {
   void it("sends GET with op=wiki", async () => {
     const fn = mockFetch({ repoId: "r", snippet: "# Wiki" });
-    global.fetch = fn;
+    global.fetch = fn as unknown as typeof fetch;
 
     const result = await fetchWikiSnippet("r");
     strictEqual(result.snippet, "# Wiki");
@@ -159,7 +159,7 @@ void describe("fetchWikiSnippet", () => {
 
 void describe("error handling", () => {
   void it("throws on network error", async () => {
-    global.fetch = mock.fn(() => Promise.reject(new Error("Network failure")));
+    setFetchMock(mock.fn(() => Promise.reject(new Error("Network failure"))));
 
     await rejects(
       () => fetchGraphifyStatus("/ws"),
@@ -168,11 +168,11 @@ void describe("error handling", () => {
   });
 
   void it("handles non-JSON error responses", async () => {
-    global.fetch = mock.fn(() =>
+    setFetchMock(mock.fn(() =>
       Promise.resolve(
         new Response("Internal Server Error", { status: 500 })
       )
-    );
+    ));
 
     await rejects(
       () => fetchGraphifyStatus("/ws"),
@@ -184,6 +184,10 @@ void describe("error handling", () => {
 /* ------------------------------------------------------------------ */
 /*  Helpers (local, avoids extra mock.fn import)                       */
 /* ------------------------------------------------------------------ */
+
+function setFetchMock(fn: unknown): void {
+  global.fetch = fn as typeof fetch;
+}
 
 function mockFn(impl: (...args: unknown[]) => unknown) {
   return mock.fn(impl);

@@ -9,7 +9,7 @@ import { describe, it } from "node:test";
 import { ok, strictEqual, throws } from "node:assert";
 import { IntegrationRegistry } from "../registry";
 import { IntegrationValidationError } from "../types";
-import type { IntegrationProvider } from "../types";
+import type { Capability, IntegrationProvider } from "../types";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
@@ -86,7 +86,7 @@ void describe("IntegrationRegistry.create", () => {
     throws(
       () =>
         IntegrationRegistry.create({
-          providers: [makeProvider({ capabilities: ["invalid-cap"] })],
+          providers: [makeProvider({ capabilities: ["invalid-cap" as Capability] })],
         }),
       IntegrationValidationError
     );
@@ -313,7 +313,7 @@ void describe("Original input immutability", () => {
 
     // Mutations should throw in strict mode
     throws(() => {
-      (provider as Record<string, unknown>).name = "Override";
+      (provider as unknown as Record<string, unknown>).name = "Override";
     });
   });
 
