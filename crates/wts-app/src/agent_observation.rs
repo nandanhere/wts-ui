@@ -240,16 +240,6 @@ impl CodexSessionObserver {
         self.observe_workspaces_at(&[(workspace_id, workspace_path.to_owned())], now_unix_ms())
             .observed
     }
-
-    #[cfg(test)]
-    pub(crate) fn observe_workspaces(
-        &self,
-        workspaces: &[(Uuid, PathBuf)],
-    ) -> Vec<ObservedAgentSession> {
-        self.observe_workspaces_at(workspaces, now_unix_ms())
-            .observed
-    }
-
     /// Scans once. Returns workspace chats, and the work of every other
     /// interactive Codex chat (Codex app, CLI, or a VS Code chat outside a workspace).
     pub(crate) fn observe_all(&self, workspaces: &[(Uuid, PathBuf)]) -> AgentObservation {
@@ -303,7 +293,7 @@ impl CodexSessionObserver {
         });
         observation
             .unassigned_work
-            .sort_by(|left, right| right.last_event_at_unix_ms.cmp(&left.last_event_at_unix_ms));
+            .sort_by_key(|work| std::cmp::Reverse(work.last_event_at_unix_ms));
         observation
     }
 }
@@ -907,11 +897,12 @@ fn read_event_state(path: &Path) -> Option<EventState> {
                     }
                 }
             }
-        } else if was_waiting && !waiting {
-            if let Some(start) = timestamp {
-                for turn_id in &state.active_turns {
-                    state.turn_starts.entry(turn_id.clone()).or_insert(start);
-                }
+        } else if was_waiting
+            && !waiting
+            && let Some(start) = timestamp
+        {
+            for turn_id in &state.active_turns {
+                state.turn_starts.entry(turn_id.clone()).or_insert(start);
             }
         }
         if agent_signal {

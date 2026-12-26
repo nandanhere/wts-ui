@@ -2429,12 +2429,12 @@ impl DurableJobRegistry {
     where
         F: FnOnce(&mut DurableJobSnapshot),
     {
-        if let Ok(mut jobs) = self.jobs.lock() {
-            if let Some(job) = jobs.get_mut(&job_id) {
-                update(&mut job.snapshot);
-                if is_terminal(job.snapshot.state) && job.terminal_at.is_none() {
-                    job.terminal_at = Some(Instant::now());
-                }
+        if let Ok(mut jobs) = self.jobs.lock()
+            && let Some(job) = jobs.get_mut(&job_id)
+        {
+            update(&mut job.snapshot);
+            if is_terminal(job.snapshot.state) && job.terminal_at.is_none() {
+                job.terminal_at = Some(Instant::now());
             }
         }
     }

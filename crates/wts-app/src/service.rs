@@ -5855,39 +5855,39 @@ impl LocalWtsService {
         }
 
         let mut backup_path = None;
-        if let Some(backup_root) = backup_folder {
-            if !backup_root.as_os_str().is_empty() {
-                let resolved_backup = resolve_backup_path(backup_root);
-                let workspace_leaf = Path::new(&prepared.public.workspace_display_path)
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .unwrap_or("workspace");
-                let timestamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let backup_dest = resolved_backup.join(format!("{}-{}", workspace_leaf, timestamp));
-                if fs::create_dir_all(&backup_dest).is_ok() {
-                    let mut copied_any = false;
-                    for path in prepared
-                        .protected_paths
-                        .iter()
-                        .chain(prepared.unmanaged_paths.iter())
-                    {
-                        if let Some(name) = path.file_name() {
-                            let target = backup_dest.join(name);
-                            if copy_tree_recursive(path, &target).is_ok() {
-                                copied_any = true;
-                            }
+        if let Some(backup_root) = backup_folder
+            && !backup_root.as_os_str().is_empty()
+        {
+            let resolved_backup = resolve_backup_path(backup_root);
+            let workspace_leaf = Path::new(&prepared.public.workspace_display_path)
+                .file_name()
+                .and_then(OsStr::to_str)
+                .unwrap_or("workspace");
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let backup_dest = resolved_backup.join(format!("{}-{}", workspace_leaf, timestamp));
+            if fs::create_dir_all(&backup_dest).is_ok() {
+                let mut copied_any = false;
+                for path in prepared
+                    .protected_paths
+                    .iter()
+                    .chain(prepared.unmanaged_paths.iter())
+                {
+                    if let Some(name) = path.file_name() {
+                        let target = backup_dest.join(name);
+                        if copy_tree_recursive(path, &target).is_ok() {
+                            copied_any = true;
                         }
                     }
-                    if copied_any {
-                        if let Ok(display) = display_path(&backup_dest) {
-                            backup_path = Some(display);
-                        }
-                    } else {
-                        let _ = fs::remove_dir(&backup_dest);
+                }
+                if copied_any {
+                    if let Ok(display) = display_path(&backup_dest) {
+                        backup_path = Some(display);
                     }
+                } else {
+                    let _ = fs::remove_dir(&backup_dest);
                 }
             }
         }
@@ -10499,10 +10499,10 @@ fn remove_empty_workspace_root(path: &Path) -> Result<(), LocalWtsError> {
 }
 
 fn resolve_backup_path(input: &Path) -> PathBuf {
-    if let Ok(stripped) = input.strip_prefix("~") {
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            return home.join(stripped);
-        }
+    if let Ok(stripped) = input.strip_prefix("~")
+        && let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+    {
+        return home.join(stripped);
     }
     input.to_path_buf()
 }
@@ -10538,14 +10538,13 @@ fn remove_workspace_root_contents(workspace_root: &Path) -> Result<(), LocalWtsE
         Err(_) => return Ok(()),
     };
     for entry in entries {
-        if let Ok(entry) = entry {
-            let path = entry.path();
-            if let Ok(metadata) = path.symlink_metadata() {
-                if metadata.file_type().is_symlink() || metadata.is_file() {
-                    let _ = fs::remove_file(&path);
-                } else if metadata.is_dir() {
-                    let _ = fs::remove_dir_all(&path);
-                }
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if let Ok(metadata) = path.symlink_metadata() {
+            if metadata.file_type().is_symlink() || metadata.is_file() {
+                let _ = fs::remove_file(&path);
+            } else if metadata.is_dir() {
+                let _ = fs::remove_dir_all(&path);
             }
         }
     }
