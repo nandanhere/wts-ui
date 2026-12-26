@@ -51,7 +51,19 @@ workspace in about 1.5 seconds instead of 6 to 7 seconds.
 | React behavior suite, two workers | 2007 of 2007 passed with no timeouts. Two workers are now the default in the vitest config and the fast gate. |
 | Rust workspace tests, toolchain 1.95 | All suites pass. |
 | Clippy, all targets, all features, `-D warnings` | Passes after eight pre-existing lint fixes. |
-| Self-hosting suite | see below |
+| Self-hosting suite | The browser flow reaches real workspace creation, agent-report promotion, and check execution. The promoted and discovered `npm test --silent` checks pass. The discovered `cargo test --quiet` check still fails intermittently inside the isolated worktree. See the self-hosting section. |
+
+The self-hosting flow surfaced one remaining product defect. The runtime
+supervisor reserves the service port, then hands the port to the child
+process through `WTS_PORT` and starts it. Between the supervisor closing its
+reservation and the child binding the port, the kernel can assign the port as
+an ephemeral source port for another loopback connection. The self-hosting
+flow runs a live server, a browser, and parallel npm checks, so loopback
+traffic is heavy and the race is reproducible: the check log ends with
+`StartupExited("api")`, the helper's bind failing. A durable fix hands the
+reservation to the child (descriptor inheritance or a bound-then-handover
+protocol) so the reserved port cannot be lost between owner processes. This
+needs its own focused change in `crates/wts-app/src/runtime.rs`.
 
 The two skipped WebKit tests are the real-workspace scroll audit. They need a
 running `wtsd` against real desktop data. They are skipped, not failing.
