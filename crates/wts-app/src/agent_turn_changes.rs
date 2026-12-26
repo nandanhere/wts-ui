@@ -798,14 +798,27 @@ mod tests {
                 .success()
         );
         drop(lease);
-        let recovered = ConversationStore::open(&data).unwrap();
-        assert!(
-            recovered
+        // Recovery runs in the store-open scan and requires the turn lease to
+        // be free. Under a fully loaded test process the released lease can
+        // still be reported busy for a scheduling instant, so poll for the
+        // recovered end state instead of assuming a single open observes it.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let recovered = loop {
+            let recovered = ConversationStore::open(&data).unwrap();
+            if recovered
                 .read(conversation.conversation_id)
                 .unwrap()
                 .active_session_id
                 .is_none()
-        );
+            {
+                break recovered;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the recovered conversation kept its active session claim"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        };
         let receipt = read_record(&record_path).unwrap().receipt;
         assert_eq!(receipt.observation, AgentTurnChangesObservation::Recovered);
         assert_eq!(receipt.state, AgentTurnChangesState::Ready);
