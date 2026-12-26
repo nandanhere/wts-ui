@@ -101,22 +101,20 @@ inform repository recommendations, but it cannot change repository authority.
 
 ## Current trust and effect flow
 
-```text
-React view
-   │ workspace ID, typed request, approved digest, explicit adapter action
-   ├──────────── Tauri IPC ─────────────┐
-   └──── authenticated loopback HTTP ───┤
-                                       ▼
-                               LocalWtsService
-                         ┌───────────────┼──────────────┐
-                         ▼               ▼              ▼
-                    SQLite store   setup/imports    Git preflight
-                         │                │                │
-                         │                │      reviewed effect digest
-                         │                │                ▼
-                         │                │     transactional worktrees
-                         │                │                │
-                         └──── graph + provider adapters ──┘
+```mermaid
+flowchart TB
+    view["React view"] --> |"workspace ID, typed request, approved digest, explicit adapter action"| tauri["Tauri IPC"]
+    view --> |"workspace ID, typed request, approved digest, explicit adapter action"| http["Authenticated loopback HTTP"]
+    tauri --> service
+    http --> service
+    service["LocalWtsService"]
+    service --> store["SQLite store"]
+    service --> setup["Setup and imports"]
+    service --> preflight["Git preflight"]
+    preflight --> |"reviewed effect digest"| worktrees["Transactional worktrees"]
+    store --> adapters["Graph and provider adapters"]
+    setup --> adapters
+    worktrees --> adapters
 ```
 
 The browser cannot nominate a source path, target path, or executable as

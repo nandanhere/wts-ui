@@ -113,9 +113,9 @@ shows that `runtime::tests::occupied_preferred_port_is_skipped` failed
 with `StartupExited("api")`. The check failed after about 132 seconds.
 The log does not show why the child exited.
 
-`crates/wts-app/src/runtime.rs` drops the listener before it starts the
-child. Another process could acquire the port in that interval. Treat
-the port collision in the assessment as a hypothesis until confirmed.
+`crates/wts-app/src/runtime.rs` dropped the listener before it started the
+child, so another process could take the port in that interval. The
+assessment carried this as a hypothesis until the bind error was captured.
 
 - Capture the child exit status and bind error locally before the temporary
   workspace is removed. Check `.wts/runtime-logs/api.stderr.log`.
@@ -124,6 +124,62 @@ the port collision in the assessment as a hypothesis until confirmed.
   An inherited listener requires explicit support from the child.
 - Verify that WTS skips the occupied port and releases its own resources
   after a failed start. Preserve the original startup deadline.
+
+## Review results (2026-12-26)
+
+All three findings are resolved on this branch.
+
+### Finding 1 — resolved
+
+`collect-selfhost-evidence.mjs` now runs every plain text log through a
+credential redactor before it writes the artifact. Credential header lines
+(`Authorization`, `Cookie`, `Set-Cookie`, and similar) become
+`[redacted credential line]`. Sensitive assignments keep their key and lose
+their value, so `API_KEY=…` becomes `[redacted api_key value]`. Inline bearer
+tokens lose their value. Every other line passes through, so the artifact
+still names the failed check.
+
+The regression test `self-host evidence redacts credential lines from plain
+text logs` writes the review's synthetic lines plus a harmless error, runs
+the collector through the gate script, and reads every output file including
+the manifest. It failed against the preceding implementation and passes
+against this one.
+
+### Finding 2 — resolved
+
+The executor now honors the documented budget. `effective_timeout` clamps a
+configured timeout to 25 minutes. The discovered cargo check requests 25
+minutes and reaches the child process with it. Agent-proposed checks keep
+their own 15-minute acceptance cap in `evidence.rs`, so this change cannot
+widen them. A unit test checks the boundary without any sleep. The nightly
+job timeout grew to 60 minutes: about six minutes of setup and build, seven
+for the browser suites, the 25-minute cold-build budget, and artifact upload.
+
+### Finding 3 — resolved
+
+The child's stderr tail now travels with the error. A service that exits
+during startup reports its exit status with the last bytes of the child
+stderr, so the bind error survives the temporary workspace. The captured
+error confirmed the reviewer's suspicion and corrected the mechanism. The
+helper child failed with `AddrInUse` when it bound its assigned port, and the
+conflict came from parallel stacks in one process reserving adjacent
+ephemeral ports, not from an unrelated browser connection.
+
+Two changes fix it. A process-wide claim registry keeps every reserved or
+child-owned port out of `reserve_port` until the owner stops, so parallel
+stacks never reserve a port that another stack's child is about to bind. A
+bounded startup retry (three attempts inside the original startup deadline)
+re-reserves a fresh port when a child reports `AddrInUse`, which also covers
+external competitors in the reservation-to-bind window.
+
+Tests: `startup_retries_on_a_fresh_port_after_a_bind_collision` (first child
+reports the collision, second starts on a fresh port),
+`exhausted_bind_retries_surface_the_child_bind_error` (the surfaced error
+carries the child's bind error), and
+`a_port_claimed_by_a_starting_stack_is_not_reserved_again` (the claim blocks
+a second reservation until release). The runtime suite passes 18 of 18
+repeatedly. The full workspace suite and the self-hosting flow still need a
+rerun on this final state.
 
 ## Environment notes for this machine
 
@@ -144,11 +200,10 @@ the port collision in the assessment as a hypothesis until confirmed.
 
 ## Suggested next steps, in order
 
-1. Resolve findings 1 through 3. Record the tests and results here.
-2. Run the CI harness and the affected Rust tests. Run
+1. Run the CI harness and the affected Rust tests. Run
    `npm --prefix ui run test:e2e:selfhost` twice in succession. Investigate
    any failure and retain the sanitized evidence.
-3. After approval, push the branch and open a pull request. Verify the PR
+2. After approval, push the branch and open a pull request. Verify the PR
    gate and run WTS on WTS on the branch before merge.
 4. Run the real-workspace WebKit audit against a local `wtsd` (command
    above).

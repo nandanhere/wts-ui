@@ -197,16 +197,17 @@ into your local runtime environment.
 
 ## Architecture
 
-```text
-React + TypeScript + Vite
-       │
-       ├── Tauri IPC on macOS
-       └── authenticated loopback HTTP in a browser
-                         │
-                         ▼
-                Rust LocalWtsService
-        SQLite · repository catalog · Git worktrees
-     verification · integrations · trusted process launch
+```mermaid
+flowchart TB
+    ui["React + TypeScript + Vite"] --> |"Tauri IPC on macOS"| service
+    ui --> |"authenticated loopback HTTP in a browser"| service
+    service["Rust LocalWtsService"]
+    service --> sqlite["SQLite"]
+    service --> catalog["Repository catalog"]
+    service --> worktrees["Git worktrees"]
+    service --> verification["Verification"]
+    service --> integrations["Integrations"]
+    service --> launch["Trusted process launch"]
 ```
 
 The Rust service is the trusted boundary. It re-inspects repository identity,
