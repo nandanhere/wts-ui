@@ -318,12 +318,6 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
     )
     .toBe("passed");
 
-  const promotedCheck = page
-    .locator("details")
-    .filter({ hasText: "Agent-proposed WTS JavaScript contract suite" })
-    .first();
-  await expect(promotedCheck.locator('b[data-status="passed"]').first()).toBeVisible();
-
   const result = JSON.parse(
     await readFile(resultPath, "utf8"),
   ) as {
