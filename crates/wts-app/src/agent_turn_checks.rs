@@ -434,10 +434,26 @@ impl LocalWtsService {
             let conversation = store.read(id)?;
             if conversation.workspace_id == workspace_id && conversation.active_session_id.is_some()
             {
+                eprintln!("[lease-probe] conversation {} claims the workspace", id);
                 return Err(LocalWtsError::AgentConversationBusy);
             }
         }
         Ok(Arc::new(store.workspace_operation_lease(workspace_id)?))
+    }
+
+    /// Waits until the workspace operation lease is free. The check children
+    /// inherit the lease, and a grandchild of the last check may still be
+    /// exiting when the verification call returns. A short bounded wait
+    /// closes that window; the store lock excludes concurrent claims.
+    pub(crate) fn drain_workspace_operation_lease(&self, workspace_id: Uuid) {
+        let store = &self.inner.agent_conversations;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        while std::time::Instant::now() < deadline {
+            match store.workspace_operation_lease(workspace_id) {
+                Ok(_file) => return,
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            }
+        }
     }
 
     pub fn get_agent_turn_checks(

@@ -5045,6 +5045,11 @@ impl LocalWtsService {
         if let Ok(mut active) = self.inner.verification_cancellations.lock() {
             active.remove(&workspace_id);
         }
+        // The check children inherit the operation lease; a grandchild of the
+        // last check may still be exiting when this call returns. Keep the
+        // lease until every inherited copy closed, so the next verification
+        // call does not race a dying child for the workspace claim.
+        self.drain_workspace_operation_lease(workspace_id);
         outcome
     }
 

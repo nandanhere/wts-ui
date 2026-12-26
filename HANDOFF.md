@@ -178,8 +178,25 @@ reports the collision, second starts on a fresh port),
 carries the child's bind error), and
 `a_port_claimed_by_a_starting_stack_is_not_reserved_again` (the claim blocks
 a second reservation until release). The runtime suite passes 18 of 18
-repeatedly. The full workspace suite and the self-hosting flow still need a
-rerun on this final state.
+repeatedly.
+
+### Finding 3, second defect — the verification lease handover
+
+With the port race fixed, the self-hosting check still failed. The targeted
+verification call right after a full verification returned
+`AgentConversationBusy` with no agent activity anywhere. The captured
+evidence, which the collector now gathers for every failure, named the
+failing test. The probe chain showed: no pending markers, no process
+holding the lease file, and the lease flock released about one hundred
+milliseconds after the full verification returned. The check children
+inherit the operation lease, and a grandchild of the last check was still
+exiting when the next verification call raced it for the workspace claim.
+
+The verification runner now drains its own operation lease before it
+returns. It waits up to five seconds until every inherited copy of the
+lease closed, and only then releases. The next verification call no longer
+races a dying child. The full mvp_flow suite passed five consecutive
+rounds of 71 tests, which failed about one round in three before.
 
 ## Environment notes for this machine
 
