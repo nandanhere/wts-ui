@@ -198,6 +198,24 @@ lease closed, and only then releases. The next verification call no longer
 races a dying child. The full mvp_flow suite passed five consecutive
 rounds of 71 tests, which failed about one round in three before.
 
+Three smaller follow-ups in the same area, each found by the next
+self-hosting run and fixed the same way:
+
+- The queue fixture's fake agent watchdog gave up after 30 seconds. The
+  first fix hung for twenty minutes, so the watchdog now stops at two
+  minutes. The orphaned-provider check's host startup wait carries its
+  own forty-five-second deadline instead of the shared fifteen.
+- The partial-restore and restart-recovery checks poll the retryable
+  busy lease instead of asserting instant availability.
+- The browser flow polls the persisted trusted verification result
+  instead of matching one of several identical Passed labels in the
+  plan.
+
+With all of this on the branch, the self-hosting browser flow passed
+end to end: workspace creation, the full cargo check inside the isolated
+worktree (exit zero in about six minutes), both npm checks, the agent
+report promotion, and the targeted rerun.
+
 ## Environment notes for this machine
 
 - Rust: CI pins 1.95.0. The local 1.95.0 toolchain cannot compile proc-macro
