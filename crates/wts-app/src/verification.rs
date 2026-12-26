@@ -15,9 +15,21 @@ use std::{
     time::{Duration, Instant},
 };
 
-const MAX_VERIFICATION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
+/// The executor's upper bound for any verification check. The discovered
+/// workspace checks carry a documented 25-minute budget, because a cold
+/// workspace build on a four-core hosted runner takes longer than fifteen
+/// minutes. Agent-proposed checks are separately capped at acceptance
+/// (`MAX_PROPOSED_TIMEOUT_MS` in `evidence.rs`), so this bound does not
+/// widen them.
+const MAX_VERIFICATION_TIMEOUT: Duration = Duration::from_secs(25 * 60);
 const MAX_VERIFICATION_OUTPUT_BYTES: usize = 1024 * 1024;
 const POLL_INTERVAL: Duration = Duration::from_millis(25);
+
+/// The budget the executor gives a check. The configured timeout wins until
+/// it would exceed [`MAX_VERIFICATION_TIMEOUT`].
+pub(crate) fn effective_timeout(configured_ms: u64) -> Duration {
+    Duration::from_millis(configured_ms).min(MAX_VERIFICATION_TIMEOUT)
+}
 
 pub(crate) struct CheckExecution {
     pub(crate) status: VerificationCheckStatus,
@@ -79,7 +91,7 @@ pub(crate) fn execute_check_with_cancellation_and_leases(
             "The persisted check working directory is outside this workspace.",
         );
     }
-    let timeout = Duration::from_millis(check.timeout_ms).min(MAX_VERIFICATION_TIMEOUT);
+    let timeout = effective_timeout(check.timeout_ms);
     let output_limit = usize::try_from(check.output_limit_bytes)
         .unwrap_or(MAX_VERIFICATION_OUTPUT_BYTES)
         .min(MAX_VERIFICATION_OUTPUT_BYTES);
@@ -341,6 +353,27 @@ mod tests {
         let result = execute_check(&check(&root, "sh", &["-c", "true"]), &root);
         assert_eq!(result.status, VerificationCheckStatus::Failed);
         assert!(result.detail.contains("not an approved"));
+    }
+
+    #[test]
+    fn discovered_check_budget_reaches_the_executor_within_the_bound() {
+        // The discovered cargo check requests 25 minutes for a cold workspace
+        // build; the executor must honor the documented budget.
+        assert_eq!(
+            effective_timeout(25 * 60 * 1_000),
+            Duration::from_secs(25 * 60)
+        );
+        // Anything above the bound is clamped to it.
+        assert_eq!(
+            effective_timeout(40 * 60 * 1_000),
+            Duration::from_secs(25 * 60)
+        );
+        // Agent-proposed checks keep their own 15-minute acceptance cap, so a
+        // requested value under it passes through unchanged.
+        assert_eq!(
+            effective_timeout(15 * 60 * 1_000),
+            Duration::from_secs(15 * 60)
+        );
     }
 
     #[test]

@@ -19,7 +19,9 @@ jobs:
   self-host:
     name: Create and verify a WTS workspace with WTS
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Setup and build about six minutes, three browser suites about seven,
+    # verification with a 25-minute cold-build budget, and artifact upload.
+    timeout-minutes: 60
 
     steps:
       - name: Check out WTS
