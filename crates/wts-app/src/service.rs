@@ -8377,7 +8377,10 @@ fn default_verification_checks(
                 working_directory: worktree.target_display_path.clone(),
                 executable: "cargo".to_owned(),
                 args: vec!["test".to_owned(), "--quiet".to_owned()],
-                timeout_ms: 10 * 60 * 1_000,
+                // A cold workspace build on a four-core hosted runner takes
+                // longer than ten minutes; the timeout bounds runaway checks,
+                // not legitimate first builds.
+                timeout_ms: 25 * 60 * 1_000,
                 output_limit_bytes: 1024 * 1024,
                 required: true,
                 environment_names: vec!["CI".to_owned()],

@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
-  test.setTimeout(15 * 60_000);
+  test.setTimeout(45 * 60_000);
 
   const globalSessionsResponse = page.waitForResponse(
     (response) =>
@@ -300,8 +300,10 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
   const promotedCheck = page
     .locator("details")
     .filter({ hasText: "Agent-proposed WTS JavaScript contract suite" });
+  // The cold Rust check builds the whole workspace; hosted runners need well
+  // over twelve minutes for it.
   await expect(promotedCheck.getByText("Passed", { exact: true })).toBeVisible({
-    timeout: 12 * 60_000,
+    timeout: 30 * 60_000,
   });
 
   const result = JSON.parse(
