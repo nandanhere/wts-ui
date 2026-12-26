@@ -297,17 +297,35 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Not run" })).toBeVisible();
 
   await page.getByRole("button", { name: "Run all" }).click();
+  // The cold Rust check builds the whole workspace; hosted runners need well
+  // over twelve minutes for it. Once all three checks pass, several
+  // identical "Passed" labels render, so poll the persisted trusted result
+  // and assert the promoted row's own status badge.
+  const resultPath = join(evidencePath, "verification-result.json");
+  await expect
+    .poll(
+      async () => {
+        try {
+          const persisted = JSON.parse(await readFile(resultPath, "utf8")) as {
+            status?: string;
+          };
+          return persisted.status ?? "running";
+        } catch {
+          return "running";
+        }
+      },
+      { timeout: 30 * 60_000 },
+    )
+    .toBe("passed");
+
   const promotedCheck = page
     .locator("details")
-    .filter({ hasText: "Agent-proposed WTS JavaScript contract suite" });
-  // The cold Rust check builds the whole workspace; hosted runners need well
-  // over twelve minutes for it.
-  await expect(promotedCheck.getByText("Passed", { exact: true })).toBeVisible({
-    timeout: 30 * 60_000,
-  });
+    .filter({ hasText: "Agent-proposed WTS JavaScript contract suite" })
+    .first();
+  await expect(promotedCheck.locator('b[data-status="passed"]').first()).toBeVisible();
 
   const result = JSON.parse(
-    await readFile(join(evidencePath, "verification-result.json"), "utf8"),
+    await readFile(resultPath, "utf8"),
   ) as {
     planRevision: number;
     status: string;
