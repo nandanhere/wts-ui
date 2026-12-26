@@ -21,6 +21,7 @@ const ALLOWED_FILES = new Set([
   "verification-plan.json",
   "verification-result.json",
 ]);
+const ALLOWED_LOG_SUFFIX = ".log";
 const SENSITIVE_KEY =
   /(access.?key|api.?key|authorization|cookie|credential|password|private.?key|secret|token)/i;
 const ABSOLUTE_PATH = /\/(?:[^/\s"']+\/)+[^/\s"',)}\]]+/g;
@@ -112,8 +113,10 @@ async function collectEvidenceFiles(runtimeRoot) {
       }
       if (
         entry.isFile() &&
-        basename(directory) === ".wts" &&
-        ALLOWED_FILES.has(entry.name)
+        ((basename(directory) === ".wts" && ALLOWED_FILES.has(entry.name)) ||
+          (basename(directory) === "logs" &&
+            basename(join(directory, "..")) === ".wts" &&
+            entry.name.endsWith(ALLOWED_LOG_SUFFIX)))
       ) {
         matches.push(path);
         if (matches.length >= MAX_FILES) {
