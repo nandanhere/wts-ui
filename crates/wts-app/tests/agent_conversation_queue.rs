@@ -1016,7 +1016,7 @@ impl Drop for QueueFixture {
     }
 }
 
-fn wait_until(mut condition: impl FnMut() -> bool, label: &str) {
+fn wait_until(condition: impl FnMut() -> bool, label: &str) {
     wait_until_deadline(condition, label, Duration::from_secs(15));
 }
 
