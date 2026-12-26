@@ -1,10 +1,10 @@
 # Handoff — stabilization branch `fix/wts-stabilization`
 
 - **Date:** 2026-12-26
-- **Status:** Ready for review. The branch is local only. Push it and open a
-  pull request when you accept the summary below.
+- **Status:** The branch is local. Resolve the three review findings below
+  before merge. Start with the log collector.
 - **Full context:** read `docs/product-direction-assessment.md` alongside this
-  handoff. It records every root cause, the validation evidence, and the
+  handoff. It records the initial findings, the validation evidence, and the
   product feasibility table.
 
 ## What is on the branch
@@ -44,7 +44,7 @@ Thirteen commits, in order:
    interface, and makes two workers the vitest default.
 9. `94e8ea4` — the lease-visibility retry in the restart recovery test.
 10. `be9e228` — self-host evidence collects the check logs.
-11. `cc6b020` — the discovered cargo check gets a 25-minute budget. The
+11. `cc6b020` — the discovered cargo check requests 25 minutes. The
     browser flow waits up to 30 minutes.
 12. `18c705d` — check logs are kept as sanitized text.
 13. `022843f` — the assessment records the remaining self-hosting defect.
@@ -60,26 +60,70 @@ Thirteen commits, in order:
 | Clippy, all targets, all features, warnings denied | clean |
 | Root Node contracts | 495 of 495 passed |
 | Continuous selftest contract | 28 of 28 passed |
-| Self-hosting browser flow | reaches check execution. One defect remains. |
+| Self-hosting browser flow | Failed during the Rust check. See finding 3. |
 | macOS QA app at its 1120x720 minimum window | drawer verified flush through the accessibility tree |
 
 The two skipped WebKit tests need a running `wtsd` with real desktop data:
 start `wtsd` with `WTS_WORKSPACE_ROOT_ID=local-default`, then run
 `WTS_REAL_URL=http://127.0.0.1:18990 npm --prefix ui run test:desktop-webkit -- real-desktop-scroll-audit`.
 
-## The one open defect: the runtime port handover race
+## Review feedback for OpenCode
 
-The self-hosting flow's Rust check fails intermittently with
-`StartupExited("api")`. The runtime supervisor reserves a port, then closes
-the reservation and starts the child, which binds the port from `WTS_PORT`.
-Between the close and the child bind, the kernel can give the port to an
-unrelated loopback connection. The self-hosting flow runs a live server, a
-browser, and parallel npm checks, so the race reproduces. The evidence log
-is in `ui/test-results/selfhost-evidence/`. The fix belongs in
-`crates/wts-app/src/runtime.rs`: hand the reservation to the child (for
-example by descriptor inheritance, the pattern `adapter.rs` already uses for
-process leases), or keep the reservation until the child reports readiness.
-Do not fix it by timeout changes. The budget changes already landed.
+Review of `68a6703` on 26 December 2026. All 28 tests in
+`node --test scripts/continuous-selftest.test.mjs` passed during review.
+The existing redaction test does not cover plain text logs.
+
+### 1. Prevent credential exposure in uploaded evidence
+
+`scripts/collect-selfhost-evidence.mjs` copied both of these synthetic
+lines unchanged from `.wts/logs/test.log` into the output artifact.
+
+```text
+Authorization: Bearer synthetic-test-only
+API_KEY=synthetic-test-only
+```
+
+The nightly workflow uploads this directory on failure. The review used
+fake values. It found no evidence of an actual credential disclosure.
+
+- Add a failing regression test in `scripts/continuous-selftest.test.mjs`.
+  Write the two lines above and a harmless error to a fixture log. Run the
+  collector and check every output file, including the manifest.
+- Keep raw logs local. Export only approved diagnostic fields or omit
+  unsafe log content. Verify that no synthetic secret survives and that
+  the artifact still identifies the failed check.
+
+### 2. Align the configured and effective Rust check timeouts
+
+`crates/wts-app/src/service.rs` requests 25 minutes for the discovered
+Cargo check. `crates/wts-app/src/verification.rs` applies a 15-minute
+maximum with `.min(MAX_VERIFICATION_TIMEOUT)`. The effective limit is
+15 minutes. The browser wait of 30 minutes cannot extend it.
+
+- Choose one documented budget for the discovered check. Preserve the
+  separate limit for agent-proposed checks in `evidence.rs`.
+- Test the effective timeout at the executor boundary without a long
+  sleep. Check that the nightly job has time for setup, the browser
+  suites, verification, and artifact upload.
+
+### 3. Diagnose the runtime startup failure before changing port ownership
+
+The saved `07-repo-1-cargo-test.log` under `ui/test-results/selfhost-evidence/`
+shows that `runtime::tests::occupied_preferred_port_is_skipped` failed
+with `StartupExited("api")`. The check failed after about 132 seconds.
+The log does not show why the child exited.
+
+`crates/wts-app/src/runtime.rs` drops the listener before it starts the
+child. Another process could acquire the port in that interval. Treat
+the port collision in the assessment as a hypothesis until confirmed.
+
+- Capture the child exit status and bind error locally before the temporary
+  workspace is removed. Check `.wts/runtime-logs/api.stderr.log`.
+- If the error is `AddrInUse`, reproduce it with a controlled competing
+  listener. Test the fix with services that bind their own `WTS_PORT`.
+  An inherited listener requires explicit support from the child.
+- Verify that WTS skips the occupied port and releases its own resources
+  after a failed start. Preserve the original startup deadline.
 
 ## Environment notes for this machine
 
@@ -100,14 +144,12 @@ Do not fix it by timeout changes. The budget changes already landed.
 
 ## Suggested next steps, in order
 
-1. Push the branch, open the pull request, and let the PR gate run. It has
-   not run since October, so treat its result as the first real signal.
-2. After merge, watch the first scheduled nightly run. Both workflows are
-   enabled again. The nightly's step isolation means a failing suite no
-   longer hides the state of the others.
-3. Fix the port handover race in `runtime.rs`, then rerun
-   `npm --prefix ui run test:e2e:selfhost` until the Rust check passes twice
-   in a row.
+1. Resolve findings 1 through 3. Record the tests and results here.
+2. Run the CI harness and the affected Rust tests. Run
+   `npm --prefix ui run test:e2e:selfhost` twice in succession. Investigate
+   any failure and retain the sanitized evidence.
+3. After approval, push the branch and open a pull request. Verify the PR
+   gate and run WTS on WTS on the branch before merge.
 4. Run the real-workspace WebKit audit against a local `wtsd` (command
    above).
 5. Start the P0 product work with the assessment as the plan: persist the
