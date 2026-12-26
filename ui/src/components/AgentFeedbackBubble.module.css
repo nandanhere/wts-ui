@@ -108,7 +108,7 @@
 
 
 /* Slide-over drawer */
-.bubble { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); height: 100dvh; max-height: none; border-width: 0 0 0 1px; border-radius: 0; box-shadow: -24px 0 60px rgba(0, 0, 0, 0.35); animation: drawerIn 180ms var(--wts-ease-out, ease-out); }
+.bubble { position: fixed; top: 0; right: 0; bottom: 0; width: min(520px, 100vw); height: 100dvh; max-height: none; box-sizing: border-box; border-width: 0 0 0 1px; border-radius: 0; box-shadow: -24px 0 60px rgba(0, 0, 0, 0.35); animation: drawerIn 180ms var(--wts-ease-out, ease-out); }
 @keyframes drawerIn { from { transform: translateX(24px); opacity: 0; } to { transform: none; opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .bubble { animation: none; } }
 .header { min-height: 52px; box-sizing: border-box; }
