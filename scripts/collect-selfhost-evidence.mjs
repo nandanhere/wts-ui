@@ -138,6 +138,9 @@ async function collectEvidenceFiles(runtimeRoot) {
         ((basename(directory) === ".wts" && ALLOWED_FILES.has(entry.name)) ||
           (basename(directory) === "logs" &&
             basename(join(directory, "..")) === ".wts" &&
+            entry.name.endsWith(ALLOWED_LOG_SUFFIX)) ||
+          (basename(directory) === "runtime-logs" &&
+            basename(join(directory, "..")) === ".wts" &&
             entry.name.endsWith(ALLOWED_LOG_SUFFIX)))
       ) {
         matches.push(path);
