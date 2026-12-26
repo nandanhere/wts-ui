@@ -356,6 +356,7 @@ struct ManagedService {
     observed_at_unix_ms: u64,
     reaped: bool,
     health_check: RuntimeHealthCheck,
+    stderr_log_path: PathBuf,
 }
 
 struct PreparedStack {
@@ -367,7 +368,7 @@ struct PreparedStack {
 struct ReservedService {
     request: RuntimeServiceRequest,
     endpoint: RuntimeEndpoint,
-    reservation: TcpListener,
+    reservation: PortReservation,
 }
 
 impl RuntimeSupervisor {
@@ -454,9 +455,8 @@ impl RuntimeSupervisor {
             .map(|service| service.endpoint.port)
             .collect::<BTreeSet<_>>();
         let reserved = reserve_services(prepared.services, claimed_ports)?;
-        let endpoint_environment = endpoint_environment(&reserved);
         let started_at_unix_ms = now_unix_ms();
-        let mut services = Vec::with_capacity(reserved.len());
+        let mut services: Vec<ManagedService> = Vec::with_capacity(reserved.len());
 
         for reserved_service in reserved {
             if cancellation.load(Ordering::Acquire) {
@@ -464,59 +464,130 @@ impl RuntimeSupervisor {
             }
             let ReservedService {
                 request,
-                endpoint,
+                mut endpoint,
                 reservation,
             } = reserved_service;
-            drop(reservation);
-            let (mut command, log_directory) = service_command(
-                &prepared.key,
-                &prepared.workspace_root,
-                &request,
-                &endpoint,
-                &endpoint_environment,
-            )?;
-            let child = match command.spawn() {
-                Ok(child) => child,
-                Err(_) => {
+            let startup_timeout = request
+                .startup_timeout
+                .min(self.inner.limits.max_startup_timeout);
+            // A child that cannot bind its assigned port exits with
+            // AddrInUse. The reservation listener must close before the
+            // child starts (the child binds the port itself), which leaves a
+            // window where another process can take the port. The process
+            // wide claim keeps parallel stacks out of the window; a bounded
+            // retry on a freshly reserved port covers external competitors.
+            // The original startup deadline bounds every attempt together.
+            const MAX_START_ATTEMPTS: usize = 3;
+            let mut attempts = 0usize;
+            let deadline = Instant::now() + startup_timeout;
+            let mut reservation = Some(reservation);
+            let service = loop {
+                if cancellation.load(Ordering::Acquire) {
+                    return Err(RuntimeError::Cancelled);
+                }
+                attempts += 1;
+                if attempts > MAX_START_ATTEMPTS || Instant::now() >= deadline {
+                    release_port(endpoint.port);
                     let cleanup_complete = stop_services(&mut services);
                     return if cleanup_complete {
-                        Err(RuntimeError::ProcessStartFailed(request.id))
+                        Err(RuntimeError::StartupTimedOut(request.id.clone()))
                     } else {
                         Err(RuntimeError::CleanupFailed)
                     };
                 }
-            };
-            let mut child = child;
-            capture_child_output(&mut child, &log_directory, &request.id);
-            let now = now_unix_ms();
-            let mut service = ManagedService {
-                id: request.id,
-                endpoint,
-                child,
-                state: RuntimeServiceState::Starting,
-                exit_code: None,
-                started_at_unix_ms: now,
-                observed_at_unix_ms: now,
-                reaped: false,
-                health_check: request.health_check,
-            };
-            let startup_timeout = request
-                .startup_timeout
-                .min(self.inner.limits.max_startup_timeout);
-            if let Err(error) = wait_until_ready(
-                &mut service,
-                startup_timeout,
-                self.inner.limits.health_poll_interval,
-                cancellation,
-            ) {
-                services.push(service);
-                let cleanup_complete = stop_services(&mut services);
-                return if cleanup_complete {
-                    Err(error)
-                } else {
-                    Err(RuntimeError::CleanupFailed)
+                // Close the reservation listener so the child can bind, and
+                // keep the claim registered (the reservation value is partly
+                // moved out, so its Drop no longer releases it).
+                if let Some(reserved) = reservation.take() {
+                    drop(reserved.listener);
+                }
+                let environment = endpoint_environment_for(&services, &request.id, endpoint.port);
+                let (mut command, log_directory) = service_command(
+                    &prepared.key,
+                    &prepared.workspace_root,
+                    &request,
+                    &endpoint,
+                    &environment,
+                )?;
+                let mut child = match command.spawn() {
+                    Ok(child) => child,
+                    Err(_) => {
+                        release_port(endpoint.port);
+                        let cleanup_complete = stop_services(&mut services);
+                        return if cleanup_complete {
+                            Err(RuntimeError::ProcessStartFailed(request.id))
+                        } else {
+                            Err(RuntimeError::CleanupFailed)
+                        };
+                    }
                 };
-            }
+                let stderr_log_path = log_directory.join(format!("{}.stderr.log", request.id));
+                capture_child_output(&mut child, &log_directory, &request.id);
+                let now = now_unix_ms();
+                let mut service = ManagedService {
+                    id: request.id.clone(),
+                    endpoint: endpoint.clone(),
+                    child,
+                    state: RuntimeServiceState::Starting,
+                    exit_code: None,
+                    started_at_unix_ms: now,
+                    observed_at_unix_ms: now,
+                    reaped: false,
+                    health_check: request.health_check,
+                    stderr_log_path,
+                };
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                match wait_until_ready(
+                    &mut service,
+                    remaining,
+                    self.inner.limits.health_poll_interval,
+                    cancellation,
+                ) {
+                    Ok(()) => {
+                        // The child bound the port. The claim stays until the
+                        // service stops, so parallel stacks avoid the port.
+                        break service;
+                    }
+                    Err(RuntimeError::StartupExited(detail))
+                        if detail.contains("AddrInUse") && attempts < MAX_START_ATTEMPTS =>
+                    {
+                        // The port was taken between the reservation and the
+                        // child bind. Release this attempt's claim, then
+                        // reserve a fresh port for the next attempt.
+                        let _ = terminate_process_group(&mut service.child, service.reaped);
+                        release_port(endpoint.port);
+                        endpoint = match reserve_port(
+                            endpoint.port + 1,
+                            &services
+                                .iter()
+                                .map(|started| started.endpoint.port)
+                                .collect::<BTreeSet<_>>(),
+                        ) {
+                            Some(reservation) => RuntimeEndpoint {
+                                host: LOOPBACK_HOST.to_owned(),
+                                port: reservation.claim,
+                            },
+                            None => {
+                                let cleanup_complete = stop_services(&mut services);
+                                return if cleanup_complete {
+                                    Err(RuntimeError::PortUnavailable(request.id.clone()))
+                                } else {
+                                    Err(RuntimeError::CleanupFailed)
+                                };
+                            }
+                        };
+                    }
+                    Err(error) => {
+                        services.push(service);
+                        let cleanup_complete = stop_services(&mut services);
+                        return if cleanup_complete {
+                            Err(error)
+                        } else {
+                            Err(RuntimeError::CleanupFailed)
+                        };
+                    }
+                }
+            };
             services.push(service);
         }
 
@@ -839,8 +910,9 @@ fn reserve_services(
 ) -> Result<Vec<ReservedService>, RuntimeError> {
     let mut reserved = Vec::with_capacity(services.len());
     for request in services {
-        let (port, reservation) = reserve_port(request.preferred_port, &claimed_ports)
+        let reservation = reserve_port(request.preferred_port, &claimed_ports)
             .ok_or_else(|| RuntimeError::PortUnavailable(request.id.clone()))?;
+        let port = reservation.claim;
         claimed_ports.insert(port);
         reserved.push(ReservedService {
             request,
@@ -854,20 +926,67 @@ fn reserve_services(
     Ok(reserved)
 }
 
-fn reserve_port(preferred: u16, claimed_ports: &BTreeSet<u16>) -> Option<(u16, TcpListener)> {
+/// Ports that this process has reserved for a starting child or handed to a
+/// running child. `reserve_port` skips them, so parallel stacks in one
+/// process cannot reserve a port that another stack's child is about to
+/// bind. Entries are removed when the owning service stops or when a
+/// reservation is released without a child.
+static CLAIMED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
+
+fn claim_port(port: u16) {
+    CLAIMED_PORTS
+        .lock()
+        .expect("claimed port registry")
+        .insert(port);
+}
+
+fn release_port(port: u16) {
+    CLAIMED_PORTS
+        .lock()
+        .expect("claimed port registry")
+        .remove(&port);
+}
+
+/// A reservation that keeps its port out of `reserve_port` until the owning
+/// service stops. The listener is taken out when the child starts; the claim
+/// is released explicitly (by `stop_services`, by the retry, or when a start
+/// attempt gives up).
+struct PortReservation {
+    listener: Option<TcpListener>,
+    claim: u16,
+}
+
+fn reserve_port(preferred: u16, claimed_ports: &BTreeSet<u16>) -> Option<PortReservation> {
     (preferred..=u16::MAX)
         .filter(|port| !claimed_ports.contains(port))
+        .filter(|port| {
+            !CLAIMED_PORTS
+                .lock()
+                .expect("claimed port registry")
+                .contains(port)
+        })
         .find_map(|port| {
-            TcpListener::bind((Ipv4Addr::LOCALHOST, port))
-                .ok()
-                .map(|listener| (port, listener))
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?;
+            claim_port(port);
+            Some(PortReservation {
+                listener: Some(listener),
+                claim: port,
+            })
         })
 }
 
-fn endpoint_environment(services: &[ReservedService]) -> BTreeMap<String, String> {
+/// The endpoint environment for one child. Dependencies can only reference
+/// earlier services (the stack order is topological), so the entries cover
+/// the services started before this one plus this service itself. A retried
+/// service rebuilds its entry with its current endpoint.
+fn endpoint_environment_for(
+    started: &[ManagedService],
+    id: &str,
+    port: u16,
+) -> BTreeMap<String, String> {
     let mut environment = BTreeMap::new();
-    for service in services {
-        let token = environment_token(&service.request.id);
+    for service in started {
+        let token = environment_token(&service.id);
         environment.insert(
             format!("WTS_SERVICE_{token}_HOST"),
             LOOPBACK_HOST.to_owned(),
@@ -877,6 +996,12 @@ fn endpoint_environment(services: &[ReservedService]) -> BTreeMap<String, String
             service.endpoint.port.to_string(),
         );
     }
+    let token = environment_token(id);
+    environment.insert(
+        format!("WTS_SERVICE_{token}_HOST"),
+        LOOPBACK_HOST.to_owned(),
+    );
+    environment.insert(format!("WTS_SERVICE_{token}_PORT"), port.to_string());
     environment
 }
 
@@ -964,6 +1089,29 @@ fn copy_runtime_environment(command: &mut Command) {
     }
 }
 
+impl ManagedService {
+    /// The last bounded chunk of the child's stderr. A service that exits
+    /// during startup usually reports its bind or configuration error there,
+    /// and the workspace directory may be removed right after the failure, so
+    /// the error must carry the reason with it.
+    fn stderr_tail(&self) -> String {
+        const TAIL_BYTES: usize = 512;
+        match std::fs::read(&self.stderr_log_path) {
+            Ok(bytes) => {
+                let start = bytes.len().saturating_sub(TAIL_BYTES);
+                let tail = String::from_utf8_lossy(&bytes[start..]);
+                format!(
+                    "{} exited with {:?}; stderr tail: {}",
+                    self.id,
+                    self.exit_code,
+                    tail.trim_end()
+                )
+            }
+            Err(_) => format!("{} exited with {:?}", self.id, self.exit_code),
+        }
+    }
+}
+
 fn wait_until_ready(
     service: &mut ManagedService,
     timeout: Duration,
@@ -981,7 +1129,7 @@ fn wait_until_ready(
                 service.state = RuntimeServiceState::Exited;
                 service.exit_code = status.code();
                 service.reaped = true;
-                return Err(RuntimeError::StartupExited(service.id.clone()));
+                return Err(RuntimeError::StartupExited(service.stderr_tail()));
             }
             Ok(None) => {}
             Err(_) => {
@@ -1057,6 +1205,9 @@ fn stop_services(services: &mut [ManagedService]) -> bool {
             }
         }
         service.observed_at_unix_ms = now_unix_ms();
+        // The child held the port claim; nothing in this process may reserve
+        // it again until the owner stops.
+        release_port(service.endpoint.port);
     }
     cleanup_complete
 }
@@ -1448,6 +1599,113 @@ mod tests {
     }
 
     #[test]
+    fn startup_retries_on_a_fresh_port_after_a_bind_collision() {
+        let directory = tempdir().expect("temporary workspace");
+        let root = directory
+            .path()
+            .canonicalize()
+            .expect("canonical workspace");
+        let preferred = available_port();
+        let marker = root.join("helper-attempt.marker");
+        let supervisor = RuntimeSupervisor::default();
+
+        // The first child reports the bind collision the way a real child
+        // does (AddrInUse on stderr, nonzero exit) and leaves the marker; the
+        // supervisor must retry on a freshly reserved port.
+        let snapshot = supervisor
+            .start_stack(RuntimeStackRequest {
+                workspace_id: Uuid::new_v4(),
+                stack_id: "bind-retry".to_owned(),
+                workspace_root: root.clone(),
+                services: vec![helper_service_with(
+                    &root,
+                    "api",
+                    preferred,
+                    BTreeMap::from([
+                        ("RUNTIME_TEST_HELPER".to_owned(), "1".to_owned()),
+                        (
+                            "WTS_TEST_HELPER_MODE".to_owned(),
+                            "fail-once-with-addrinuse".to_owned(),
+                        ),
+                        (
+                            "WTS_TEST_HELPER_MARKER".to_owned(),
+                            marker.to_string_lossy().into_owned(),
+                        ),
+                    ]),
+                )],
+            })
+            .expect("stack starts after the collision");
+        assert!(marker.exists(), "the first attempt really collided");
+
+        let endpoint = &snapshot.services[0].endpoint;
+        assert_ne!(endpoint.port, preferred, "the retried port differs");
+        assert!(endpoint_is_open(&snapshot.services[0]));
+        supervisor.stop_all().expect("stop stack");
+    }
+
+    #[test]
+    fn exhausted_bind_retries_surface_the_child_bind_error() {
+        let directory = tempdir().expect("temporary workspace");
+        let root = directory
+            .path()
+            .canonicalize()
+            .expect("canonical workspace");
+        let supervisor = RuntimeSupervisor::default();
+        let error = supervisor
+            .start_stack(RuntimeStackRequest {
+                workspace_id: Uuid::new_v4(),
+                stack_id: "bind-exhausted".to_owned(),
+                workspace_root: root.clone(),
+                services: vec![helper_service_with(
+                    &root,
+                    "api",
+                    available_port(),
+                    BTreeMap::from([
+                        ("RUNTIME_TEST_HELPER".to_owned(), "1".to_owned()),
+                        (
+                            "WTS_TEST_HELPER_MODE".to_owned(),
+                            "always-fail-with-addrinuse".to_owned(),
+                        ),
+                    ]),
+                )],
+            })
+            .expect_err("every attempt fails");
+        assert!(
+            matches!(error, RuntimeError::StartupExited(ref detail) if detail.contains("AddrInUse")),
+            "the surfaced error must carry the child's bind error: {error}"
+        );
+    }
+
+    #[test]
+    fn a_port_claimed_by_a_starting_stack_is_not_reserved_again() {
+        // The claim registry keeps a port out of reserve_port from the
+        // reservation until the owner stops, so a stack that released its
+        // listener for the child handover cannot collide with a parallel
+        // stack reserving the same port.
+        let preferred = available_port();
+        let claimed = BTreeSet::new();
+        let reservation = reserve_port(preferred, &claimed).expect("first reservation");
+        assert_eq!(reservation.claim, preferred);
+        // Close the listener: the operating system no longer holds the port,
+        // which is exactly the handover window the claim must cover.
+        drop(reservation.listener);
+        // The claim must push a second reservation past the claimed port;
+        // the listener is closed, so only the claim can do that.
+        let again = reserve_port(preferred, &claimed).expect("a port is still available");
+        assert_ne!(
+            again.claim, preferred,
+            "the claim must block a second reservation of the same port"
+        );
+        drop(again.listener);
+        release_port(again.claim);
+        release_port(preferred);
+        let released = reserve_port(preferred, &claimed).expect("the released port is available");
+        assert_eq!(released.claim, preferred);
+        drop(released.listener);
+        release_port(preferred);
+    }
+
+    #[test]
     fn final_supervisor_drop_releases_owned_service() {
         let directory = tempdir().expect("temporary workspace");
         let root = directory
@@ -1499,11 +1757,36 @@ mod tests {
         if env::var_os("RUNTIME_TEST_HELPER").is_none() {
             return;
         }
+        let mode = env::var("WTS_TEST_HELPER_MODE").unwrap_or_default();
+        let marker = env::var("WTS_TEST_HELPER_MARKER").unwrap_or_default();
+        let marker = PathBuf::from(marker);
+        if mode == "fail-once-with-addrinuse" && !Path::new(&marker).exists() {
+            // First attempt: report the bind collision the way a real child
+            // would, leave the marker, and exit. The next attempt binds.
+            fs::write(&marker, "attempted").expect("write marker");
+            eprintln!("bind helper service: AddrInUse (os error 48)");
+            std::process::exit(1);
+        }
+        if mode == "always-fail-with-addrinuse" {
+            eprintln!("bind helper service: AddrInUse (os error 48)");
+            std::process::exit(1);
+        }
         let port = env::var("WTS_PORT")
             .expect("injected port")
             .parse::<u16>()
             .expect("numeric port");
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).expect("bind helper service");
+        let listener = match TcpListener::bind((Ipv4Addr::LOCALHOST, port)) {
+            Ok(listener) => listener,
+            Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                if mode == "delayed-bind-once" {
+                    let _ = fs::write(&marker, "attempted");
+                }
+                eprintln!("helper bind {port}: AddrInUse");
+                std::process::exit(1);
+            }
+            Err(error) => panic!("bind helper service: {error}"),
+        };
+        eprintln!("helper bind {port}: ok");
         listener
             .set_nonblocking(true)
             .expect("nonblocking helper listener");
@@ -1514,6 +1797,10 @@ mod tests {
                 }
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                     thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) if error.kind() == io::ErrorKind::AddrInUse => {
+                    eprintln!("bind helper service: AddrInUse (os error 48)");
+                    std::process::exit(1);
                 }
                 Err(error) => panic!("helper listener failed: {error}"),
             }
@@ -1538,6 +1825,20 @@ mod tests {
     }
 
     fn helper_service(root: &Path, id: &str, preferred_port: u16) -> RuntimeServiceRequest {
+        helper_service_with(
+            root,
+            id,
+            preferred_port,
+            BTreeMap::from([("RUNTIME_TEST_HELPER".to_owned(), "1".to_owned())]),
+        )
+    }
+
+    fn helper_service_with(
+        root: &Path,
+        id: &str,
+        preferred_port: u16,
+        environment: BTreeMap<String, String>,
+    ) -> RuntimeServiceRequest {
         let executable = env::current_exe()
             .expect("test executable")
             .to_string_lossy()
@@ -1551,7 +1852,7 @@ mod tests {
                 HELPER_TEST_NAME.to_owned(),
                 "--nocapture".to_owned(),
             ],
-            environment: BTreeMap::from([("RUNTIME_TEST_HELPER".to_owned(), "1".to_owned())]),
+            environment,
             preferred_port,
             depends_on: Vec::new(),
             health_check: RuntimeHealthCheck::Tcp,

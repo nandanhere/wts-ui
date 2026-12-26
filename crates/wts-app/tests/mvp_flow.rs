@@ -2882,7 +2882,11 @@ fn preflight_branch_conflict_exposes_a_non_destructive_recovery() {
 
     assert!(!blocked.ready);
     assert!(has_branch(&fixture.api, &ready.branch_name));
-    assert!(blocker.message.contains("will not be overwritten or deleted"));
+    assert!(
+        blocker
+            .message
+            .contains("will not be overwritten or deleted")
+    );
     assert!(blocker.message.contains("Create a revised plan"));
 }
 

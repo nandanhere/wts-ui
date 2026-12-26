@@ -50,6 +50,27 @@ have their own data and authentication boundaries.
 Read [How to use WTS](./docs/how-to-use-wts.md) for complete workflows and
 troubleshooting.
 
+## Screens
+
+The Spaces board tracks every workspace and its review state.
+
+![Spaces board](./docs/images/spaces.png)
+
+Each workspace pairs managed worktrees with a background task panel, so an
+agent works inside the reviewed boundary.
+
+![Workspace overview](./docs/images/workspace-overview.png)
+
+The Changes view reviews committed and working-tree changes with line
+comments, without modifying the files.
+
+![Changes review](./docs/images/workspace-changes.png)
+
+Plans render the workspace planning files, including diagrams, with
+line-scoped feedback for agents.
+
+![Plans](./docs/images/workspace-plans.png)
+
 ## Requirements
 
 Core development:
