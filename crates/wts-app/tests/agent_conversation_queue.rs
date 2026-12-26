@@ -779,7 +779,9 @@ rmdir "$state/journal-lock"
 attempt=0
 while [ ! -f "$state/release.$count" ] && [ ! -f "$state/release-all" ]; do
   attempt=$((attempt + 1))
-  if [ "$attempt" -gt 3000 ]; then exit 91; fi
+  # The watchdog must outlast a fully loaded test run, not a fixed 30
+  # seconds; the queue checks list conversations while the turn holds.
+  if [ "$attempt" -gt 120000 ]; then exit 91; fi
   sleep 0.01
 done
 if [ -f "$state/fail.$count" ]; then cat "$state/response.$count" >&2; exit 1; fi
