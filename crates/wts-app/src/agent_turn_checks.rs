@@ -438,7 +438,22 @@ impl LocalWtsService {
                 return Err(LocalWtsError::AgentConversationBusy);
             }
         }
-        Ok(Arc::new(store.workspace_operation_lease(workspace_id)?))
+        let lease = store.workspace_operation_lease(workspace_id);
+        if let Err(error) = lease {
+            let claimed = store
+                .ids()?
+                .into_iter()
+                .filter_map(|id| store.read(id).ok())
+                .any(|conversation| {
+                    conversation.workspace_id == workspace_id
+                        && conversation.active_session_id.is_some()
+                });
+            eprintln!(
+                "[lease-probe] busy: flock={error:?} conversation_claims={claimed}"
+            );
+            return Err(error);
+        }
+        lease.map(Arc::new)
     }
 
     /// Waits until the workspace operation lease is free. The check children

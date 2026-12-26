@@ -409,10 +409,25 @@ fn partial_restore_retry_checks_mixed_state_and_continues_only_when_conflicts_ar
     );
     assert!(!fixture.target.join("deleted.txt").exists());
     fs::write(fixture.target.join("tracked.txt"), "task result 1\n").unwrap();
-    let resume = fixture
-        .service
-        .preflight_agent_turn_restore(fixture.conversation.conversation_id, request_id)
-        .unwrap();
+    // The previous restore's workspace lease drains as its last holders
+    // exit; a busy lease is a retryable state, so wait for the ready result.
+    let resume = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match fixture.service.preflight_agent_turn_restore(
+                fixture.conversation.conversation_id,
+                request_id,
+            ) {
+                Ok(resume) => break resume,
+                Err(wts_app::LocalWtsError::AgentConversationBusy)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(error) => panic!("resume preflight: {error}"),
+            }
+        }
+    };
     assert_eq!(resume.state, wts_app::AgentTurnRestorePreflightState::Ready);
     assert_eq!(resume.resume_request_id, Some(request.request_id));
     assert!(
@@ -421,10 +436,24 @@ fn partial_restore_retry_checks_mixed_state_and_continues_only_when_conflicts_ar
             .iter()
             .all(|file| file.file_path != "created.txt" && file.file_path != "empty.txt")
     );
-    let finished = fixture
-        .service
-        .restore_agent_turn(fixture.conversation.conversation_id, request_id, request)
-        .unwrap();
+    let finished = {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            match fixture.service.restore_agent_turn(
+                fixture.conversation.conversation_id,
+                request_id,
+                request.clone(),
+            ) {
+                Ok(finished) => break finished,
+                Err(wts_app::LocalWtsError::AgentConversationBusy)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    thread::sleep(std::time::Duration::from_millis(20));
+                }
+                Err(error) => panic!("finished restore: {error}"),
+            }
+        }
+    };
     assert_eq!(
         finished.state,
         wts_app::AgentTurnRestoreResultState::Restored
