@@ -174,21 +174,33 @@ async function main() {
       continue;
     }
 
-    let parsed;
-    try {
-      parsed = JSON.parse(source.toString("utf8"));
-    } catch {
-      manifest.skipped.push({
-        file: basename(sourcePath),
-        reason: "invalid-json",
-      });
-      continue;
+    let serialized;
+    let isText = sourceRelativePath.endsWith(".log");
+    if (isText) {
+      serialized = sanitizeString(source.toString("utf8"), [
+        runtimeRoot,
+        requestedRuntimeRoot,
+      ]);
+      if (!serialized.endsWith("\n")) {
+        serialized = `${serialized}\n`;
+      }
+    } else {
+      let parsed;
+      try {
+        parsed = JSON.parse(source.toString("utf8"));
+      } catch {
+        manifest.skipped.push({
+          file: basename(sourcePath),
+          reason: "invalid-json",
+        });
+        continue;
+      }
+      serialized = `${JSON.stringify(
+        sanitize(parsed, [runtimeRoot, requestedRuntimeRoot]),
+        null,
+        2,
+      )}\n`;
     }
-    const serialized = `${JSON.stringify(
-      sanitize(parsed, [runtimeRoot, requestedRuntimeRoot]),
-      null,
-      2,
-    )}\n`;
     const bytes = Buffer.byteLength(serialized);
     if (outputBytes + bytes > MAX_OUTPUT_BYTES) {
       manifest.skipped.push({
