@@ -232,6 +232,14 @@ impl CodexSessionObserver {
         }
     }
 
+    /// Points the observer at an explicit sessions root. The test-support
+    /// surface uses this to isolate a service from the host Codex sessions.
+    pub(crate) fn with_sessions_root(sessions_root: PathBuf) -> Self {
+        Self {
+            sessions_root: Some(sessions_root),
+        }
+    }
+
     pub(crate) fn observe(
         &self,
         workspace_id: Uuid,

@@ -702,6 +702,56 @@ impl LocalWtsService {
         launcher: impl ExternalLauncher,
         adapter: ProcessWorkspaceAdapter,
     ) -> Result<Self, LocalWtsError> {
+        Self::open_with_repository_roots_launcher_adapter_and_sessions_root(
+            data_dir,
+            workspace_root_id,
+            workspace_root,
+            repository_roots,
+            launcher,
+            adapter,
+            None,
+        )
+    }
+
+    /// Opens WTS with an explicit Codex sessions root for the agent observer.
+    ///
+    /// `Some(root)` replaces the observer's host Codex sessions directory, so
+    /// session status does not depend on the host's session history. Test
+    /// fixtures use this to keep session polling inside their sandbox.
+    #[doc(hidden)]
+    pub fn open_with_repository_roots_launcher_adapter_and_sessions_root(
+        data_dir: impl AsRef<Path>,
+        workspace_root_id: impl Into<String>,
+        workspace_root: impl AsRef<Path>,
+        repository_roots: impl IntoIterator<Item = PathBuf>,
+        launcher: impl ExternalLauncher,
+        adapter: ProcessWorkspaceAdapter,
+        agent_sessions_root: Option<PathBuf>,
+    ) -> Result<Self, LocalWtsError> {
+        let agent_observer = match agent_sessions_root {
+            Some(root) => CodexSessionObserver::with_sessions_root(root),
+            None => CodexSessionObserver::from_environment(),
+        };
+        Self::open_inner(
+            data_dir,
+            workspace_root_id,
+            workspace_root,
+            repository_roots,
+            launcher,
+            adapter,
+            agent_observer,
+        )
+    }
+
+    fn open_inner(
+        data_dir: impl AsRef<Path>,
+        workspace_root_id: impl Into<String>,
+        workspace_root: impl AsRef<Path>,
+        repository_roots: impl IntoIterator<Item = PathBuf>,
+        launcher: impl ExternalLauncher,
+        adapter: ProcessWorkspaceAdapter,
+        agent_observer: CodexSessionObserver,
+    ) -> Result<Self, LocalWtsError> {
         let data_dir = data_dir.as_ref();
         let gitlab_review_patch_cache = data_dir.join("gitlab-review-patches.json");
         let agent_sessions =
@@ -780,7 +830,7 @@ impl LocalWtsService {
                 browser_test_lock: Mutex::new(()),
                 agent_sessions,
                 agent_session_details: AgentSessionDetailStore::default(),
-                agent_observer: CodexSessionObserver::from_environment(),
+                agent_observer,
                 copilot_observer: CopilotSessionObserver::from_environment(),
                 agent_model_catalog_cache: Mutex::new(None),
                 code_review_traces: crate::review_trace::CodeReviewTraceStore::default(),
@@ -9925,7 +9975,7 @@ fn blocker_for_git(error: GitError) -> PreflightBlocker {
         ),
         GitError::BranchConflict => (
             PreflightBlockerCode::BranchConflict,
-            "The workspace branch already exists locally. It will not be overwritten or deleted. create a revised plan to use a new branch.",
+            "The workspace branch already exists locally. It will not be overwritten or deleted. Create a revised plan to use a new branch.",
         ),
         GitError::TargetPathConflict => (
             PreflightBlockerCode::TargetConflict,

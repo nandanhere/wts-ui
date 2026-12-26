@@ -48,8 +48,8 @@ workspace in about 1.5 seconds instead of 6 to 7 seconds.
 |---|---|
 | Product-polish Playwright suite (23 tests) | 23 passed |
 | Desktop WebKit layout checks (fixture audit, two window sizes) | 14 passed, 2 skipped |
-| React behavior suite, two workers | 2002 passed of 2007 of 2007. Five 15-second timeouts occurred while a concurrent Rust build ran, and a quiet rerun validated them. This branch reports the quiet result. |
-| Rust workspace tests, toolchain 1.95 | All suites pass except four `mvp_flow` tests. See the Rust test findings. |
+| React behavior suite, two workers | 2007 of 2007 passed with no timeouts. Two workers are now the default in the vitest config and the fast gate. |
+| Rust workspace tests, toolchain 1.95 | All suites pass. |
 | Clippy, all targets, all features, `-D warnings` | Passes after eight pre-existing lint fixes. |
 | Self-hosting suite | see below |
 
@@ -58,26 +58,38 @@ running `wtsd` against real desktop data. They are skipped, not failing.
 
 ### Rust test findings
 
-The local Rust run surfaced two findings that predate this branch. Both
-reproduce on `main` in a separate clean clone, so they are environment or
-design findings, not regressions from this work.
+The local Rust run surfaced findings that predate this branch. All reproduced
+on `main` in a separate clean clone, so they were environment or stale-test
+findings, not regressions from this work. This branch resolves them:
 
 1. `agent_turn_checks::saved_check_changes_at_the_same_revision_do_not_dispatch_after_lock_wait`
-   failed because the test encoded older semantics. A workspace verification
-   run holds the workspace operation lease for its whole run, so an agent turn
-   check requested in parallel now returns `AgentConversationBusy` before it
-   records anything. This matches the exclusion the sibling test asserts in the
-   other direction (`running_check_excludes_agent_writers…`). The test now
-   asserts the current trusted boundary: busy, no recorded run, and no second
-   check dispatch. The protected invariant is unchanged: exactly one check
-   execution and no dispatch of a changed saved check.
-2. Four `mvp_flow` tests fail with `AdapterUnavailable` or launch-state
-   failures because they invoke real external CLIs (`graphify`, and agent
-   adapters) that this machine and the CI runners do not provide. The testing
-   strategy already classifies external CLIs as the fake-CLI boundary layer.   these four tests should either install the fake executable like their
-   sibling tests do, or carry `#[ignore]` and join the
-   external-integration workflow. This branch neither weakens nor skips them.
-   They are flagged for that classification change.
+   encoded older semantics. A workspace verification run holds the workspace
+   operation lease for its whole run, so an agent turn check requested in
+   parallel now returns `AgentConversationBusy` before it records anything.
+   This matches the exclusion the sibling test asserts in the other direction.
+   The test now asserts the current trusted boundary: busy, no recorded run,
+   and no second check dispatch. The protected invariant is unchanged.
+2. Four `mvp_flow` tests failed. Their causes and fixes:
+   - `managed_agent_process_drives_the_persisted_session_lifecycle` polled
+     `list_agent_sessions(None)`, which rescans the host Codex sessions on
+     every call. On a host with 1.8 GB of Codex session history each poll took
+     hundreds of milliseconds, so the poller missed the short `Running` window
+     of a fast fake agent. The service constructor gained an explicit sessions
+     root (`open_with_repository_roots_launcher_adapter_and_sessions_root`),
+     and the fixture points it inside its sandbox. A product follow-up
+     remains: session observation should cache or bound its host scan instead
+     of rescanning on every read.
+   - `preflight_branch_conflict_exposes_a_non_destructive_recovery` asserted
+     older interface copy. The test now matches the current blocker message,
+     and the message's stray lowercase sentence start is fixed.
+   - `manual_removal_blocks_file_changes_ignored_files_and_unknown_root_entries`
+     predated the destructive-removal assertion path. It now asserts both
+     sides: without the assertion the removal stays blocked and files
+     survive, and with it the removal completes and removes the root.
+   - `records_and_validates_an_existing_workspace_graph` needs a `graphify`
+     executable. It now installs the same no-op fake CLI its sibling tests
+     use, so the index flow runs inside the fixture instead of requiring a
+     host tool.
 
 Clippy with Rust 1.95 flagged eight pre-existing lints in `wts-app` and
 `wts-server` (collapsible `if let`s, `sort_by_key`, a dead `#[cfg(test)]`

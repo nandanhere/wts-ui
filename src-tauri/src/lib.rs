@@ -4374,7 +4374,7 @@ mod tests {
         let config: serde_json::Value = serde_json::from_str(config).expect("Tauri config JSON");
         let updater = &config["plugins"]["updater"];
         assert_eq!(updater["endpoints"], serde_json::json!([]));
-        assert_eq!(updater["dangerousInsecureTransportProtocol"], true);
+        assert_eq!(updater["dangerousInsecureTransportProtocol"], false);
     }
 
     #[cfg(debug_assertions)]
