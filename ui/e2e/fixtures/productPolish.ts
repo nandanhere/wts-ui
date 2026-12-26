@@ -26,9 +26,21 @@ export const test = base.extend<{}, { productOrigin: string }>({
           if (!/^\/(?:$|sessions(?:\/[^.?]*)?$|reviews$|time$|updates$)/.test(request.url?.split("?")[0] ?? "")) return next();
           void vite.transformIndexHtml(request.url!, html).then(result => { response.setHeader("Content-Type", "text/html"); response.end(result); }).catch(next);
         });
-      } }], server: { host: "127.0.0.1", port: 0, watch: { ignored: ["**/playwright-report/**", "**/test-results/**", "**/dist/**"] } }, optimizeDeps: { include: ["react", "react-dom/client"] } });
+      } }], server: { host: "127.0.0.1", port: 0, watch: { ignored: ["**/playwright-report/**", "**/test-results/**", "**/dist/**"] } },
+      // Every runtime dependency is pre-optimized up front. Without this, Vite discovers
+      // dependencies when a lazy chunk first loads (diffs, tiptap, mermaid, d3) and holds
+      // module requests until the new dependency crawl ends, which stalls app mounts for
+      // whole seconds mid-suite and breaks five-second visibility assertions.
+      optimizeDeps: { include: ["react", "react-dom/client", "@dnd-kit/core", "@dnd-kit/modifiers", "@dnd-kit/utilities", "@pierre/diffs", "@radix-ui/react-dialog", "@radix-ui/react-dropdown-menu", "@radix-ui/react-tabs", "@radix-ui/react-tooltip", "@tauri-apps/api", "@tauri-apps/api/core", "@tauri-apps/api/event", "@tiptap/core", "@tiptap/extension-table", "@tiptap/markdown", "@tiptap/react", "@tiptap/starter-kit", "d3-selection", "d3-zoom", "mermaid", "react-aria-components", "react-markdown", "remark-gfm"] } });
     await server.listen(); const address = server.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("The fixture requires a local TCP port.");
+    // Warm the entry module graph before any test mounts the app. The first app
+    // mount starts Vite's dependency crawl, and module requests are held until it
+    // ends; on this repository that delayed mounts by several seconds and broke
+    // five-second visibility assertions. warmupRequest starts the crawl and
+    // waitForRequestsIdle waits until every discovered static import is processed.
+    await server.warmupRequest("/src/variants/local-workspace/index.ts").catch(() => {});
+    await server.environments.client.waitForRequestsIdle();
     try { await use(`http://127.0.0.1:${address.port}`); } finally { await server.close(); }
   }, { scope: "worker" }],
 });

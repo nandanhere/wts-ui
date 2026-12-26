@@ -65,6 +65,11 @@ export const test = base.extend<{}, { feedbackOrigin: string }>({
     await server.listen();
     const address = server.httpServer!.address();
     if (!address || typeof address === "string") throw new Error("The fixture server needs a local TCP port.");
+    // Warm the entry module graph before any test mounts the app. The first mount
+    // starts Vite's dependency crawl and module requests are held until it ends,
+    // which delays mounts by several seconds and breaks tight visibility assertions.
+    await server.warmupRequest("/src/variants/local-workspace/RepositoryPatchViewer.tsx").catch(() => {});
+    await server.environments.client.waitForRequestsIdle();
     try { await use(`http://127.0.0.1:${address.port}`); }
     finally { await server.close(); }
   }, { scope: "worker" }],
