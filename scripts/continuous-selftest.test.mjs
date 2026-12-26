@@ -18,6 +18,10 @@ const desktopContractArguments = [
   "scripts/stage-macos-update.test.mjs",
 ];
 
+const layoutGateArguments = [
+  "--prefix", "ui", "exec", "--", "playwright", "test",
+  "--config", "ui/playwright.product-polish.config.ts", "--grep", "@pr-layout",
+];
 const browserGateArguments = [
   "--prefix", "ui", "exec", "--", "playwright", "test",
   "critical-path.spec.ts",
@@ -338,7 +342,8 @@ test("the PR gate executes attention and performance browser checks after direct
 });
 
 for (const [name, args, nextCommand, nextArgs] of [
-  ["attention browser", attentionBrowserGateArguments, "npm", performanceBrowserGateArguments],
+  ["attention browser", attentionBrowserGateArguments, "npm", layoutGateArguments],
+  ["layout browser", layoutGateArguments, "npm", performanceBrowserGateArguments],
   ["performance browser", performanceBrowserGateArguments, "cargo", renderedPreviewGateArguments],
 ]) {
   test(`a failed ${name} check stops the PR gate before later checks`, async (t) => {
@@ -571,4 +576,19 @@ exit 7
   assert.equal(manifest.bounded, true);
   assert.equal(manifest.redacted, true);
   assert.equal(manifest.files.length, 1);
+});
+
+test("each nightly suite can run after an earlier test failure and keeps separate evidence", async () => {
+  const workflow = await readProjectFile(".github/workflows/wts-on-wts.yml");
+  const steps = workflow.split(/^      - name: /m);
+  assert.match(steps.find(step => step.startsWith("Build the production UI")), /id: build/);
+  for (const suite of ["product-polish", "motion", "result-webkit", "selfhost"]) {
+    const command = suite === "selfhost" ? "bash scripts/run-selfhost-e2e.sh" : `ui/playwright.${suite}.config.ts`;
+    const step = steps.find(step => step.includes(command));
+    assert.ok(step, command);
+    assert.ok(step.includes("if: ${{ !cancelled() && steps.build.outcome == 'success' }}"), suite);
+    assert.doesNotMatch(step, /continue-on-error/);
+    if (suite !== "selfhost") assert.ok(step.includes(`--output artifacts/browser/${suite}`));
+  }
+  assert.match(steps.find(step => step.startsWith("Upload self-host")), /artifacts\/browser/);
 });

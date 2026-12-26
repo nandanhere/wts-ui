@@ -89,7 +89,7 @@ test("every main screen lets the user scroll to all of its content", async ({ pa
   }
 });
 
-test("the base branch menu fits the window, scrolls, and starts with the usual bases", async ({ page, productOrigin }, testInfo) => {
+test("the base branch menu fits the window, scrolls, and starts with the usual bases", { tag: "@pr-layout" }, async ({ page, productOrigin }, testInfo) => {
   const fixture = await mountProduct(page, productOrigin, { theme: "dark", path: "/sessions/new" });
   const names = ["DEVTOOLS-5920", "DEVTOOLS-6409", "automation/codeowners-20260601-release-train", "dev/bump-version", "develop", "feat/DEVTOOLS-6330", "feat/USB-NIC-DISABLE", "local-sam", "main", "sam_develop", "review/archive-2026-09-20/beacon-long-branch-name",
     ...Array.from({ length: 27 }, (_, index) => `topic/branch-${index + 1}`)];
@@ -136,7 +136,10 @@ test("the base branch menu fits the window, scrolls, and starts with the usual b
     const last = options.last();
     await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
     for (let step = 0; step < 12; step += 1) await page.mouse.wheel(0, 400);
-    await expect(last).toBeInViewport({ ratio: 1 });
+    // Scroll offsets round to whole pixels. Allow one CSS pixel at the menu edge.
+    const optionHeight = (await last.boundingBox())!.height;
+    expect(optionHeight).toBeGreaterThan(1);
+    await expect(last).toBeInViewport({ ratio: 1 - 1 / optionHeight });
     const lastBox = (await last.boundingBox())!;
     expect(lastBox.y + lastBox.height, "A wheel scroll reaches the last branch inside the menu.").toBeLessThanOrEqual(box.y + box.height + 1);
     const longOption = options.filter({ hasText: "automation/codeowners" });

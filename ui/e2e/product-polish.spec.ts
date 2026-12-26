@@ -166,7 +166,7 @@ test("local source uses a readable platform monospace font", async ({ page, prod
   } finally { await saveEvidence(page, testInfo, fixture); }
 });
 
-test("narrow keyboard navigation and reduced motion", async ({ page, productOrigin }, testInfo) => {
+test("narrow keyboard navigation and reduced motion", { tag: "@pr-layout" }, async ({ page, productOrigin }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 720 });
   await page.emulateMedia({ reducedMotion: "reduce" });
   const fixture = await mountProduct(page, productOrigin, { theme: "dark" });
@@ -196,8 +196,13 @@ test("narrow keyboard navigation and reduced motion", async ({ page, productOrig
     });
     await saveMeasurement(testInfo, "narrow-control-geometry.json", geometry);
     expect.soft(geometry.title.bottom, "Workspace title and tabs need separate visible rows.").toBeLessThanOrEqual(geometry.tabs.top);
-    for (let index = 1; index < geometry.fileButtons.length; index += 1) {
-      expect.soft(geometry.fileButtons[index - 1].right, "Planning file controls must not overlap.").toBeLessThanOrEqual(geometry.fileButtons[index].left);
+    expect(geometry.fileButtons.length).toBeGreaterThan(1);
+    for (const [index, button] of geometry.fileButtons.entries()) {
+      for (const other of geometry.fileButtons.slice(index + 1)) {
+        const width = Math.min(button.right, other.right) - Math.max(button.left, other.left);
+        const height = Math.min(button.bottom, other.bottom) - Math.max(button.top, other.top);
+        expect.soft(width <= 0 || height <= 0, "Planning file controls must not overlap.").toBe(true);
+      }
     }
     expect.soft(geometry.fileNameSpace.width, "The selected planning file name needs room to read.").toBeGreaterThanOrEqual(120);
     const fileNavigation = page.getByRole("navigation", { name: "Planning files", exact: true });
@@ -248,7 +253,7 @@ test("setup and failed cached reads offer recovery", async ({ page, productOrigi
   } finally { await saveEvidence(page, testInfo, fixture); }
 });
 
-test("short narrow review and feedback keep controls reachable", async ({ page, productOrigin }, testInfo) => {
+test("short narrow review and feedback keep controls reachable", { tag: "@pr-layout" }, async ({ page, productOrigin }, testInfo) => {
   await page.setViewportSize({ width: 375, height: 640 });
   const longPath = "packages/billing/checkout/infrastructure/idempotency/ConcurrentCaptureCoordinator.ts";
   const fixture = await mountProduct(page, productOrigin, { theme: "dark", path: `/sessions/${ORDERS}/changes`, feedbackQueue: true, longConversationPath: longPath });
@@ -286,7 +291,9 @@ test("short narrow review and feedback keep controls reachable", async ({ page, 
     await assertFits(lastPublishedFile);
     await expect(page.getByText("expect(captures).toHaveLength(1)", { exact: false }).first()).toBeVisible();
     await files.getByRole("button", { name: /^src\/capture\.ts / }).click();
-    await page.getByRole("button", { name: "Open 3 unread comments in orders-api !16", exact: true }).click();
+    const unread = page.getByRole("button", { name: "Open 3 unread comments in orders-api !16", exact: true });
+    await expect(unread).toBeVisible();
+    await unread.click();
     const thread = page.getByRole("button", { name: `${longPath}:+2 by @dave`, exact: true });
     await expect(thread).toHaveAttribute("aria-pressed", "true");
     await expect(thread).toBeFocused();

@@ -47,15 +47,23 @@ jobs:
         run: npm --prefix ui exec -- playwright install --with-deps chromium webkit
 
       - name: Build the production UI
+        id: build
         run: npm --prefix ui run build
 
-      - name: Run additional browser flows
-        run: |
-          for config in product-polish motion result-webkit; do
-            npm --prefix ui exec -- playwright test --config "ui/playwright.${config}.config.ts"
-          done
+      - name: Run product-polish browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.product-polish.config.ts --output artifacts/browser/product-polish
+
+      - name: Run motion browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.motion.config.ts --output artifacts/browser/motion
+
+      - name: Run result-webkit browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.result-webkit.config.ts --output artifacts/browser/result-webkit
 
       - name: Run WTS on WTS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CI: "true"
           WTS_SELFHOST_E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/selfhost-evidence
@@ -69,6 +77,7 @@ jobs:
           path: |
             ui/playwright-report
             ui/test-results
+            artifacts/browser
             artifacts/selfhost-evidence
           if-no-files-found: warn
           retention-days: 14

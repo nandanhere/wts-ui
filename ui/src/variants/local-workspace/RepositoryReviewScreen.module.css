@@ -783,6 +783,22 @@
   .reviewBar .unreadInbox { margin-left: 0; }
 }
 
+@media (max-width: 650px) {
+  .reviewBar {
+    flex-wrap: nowrap;
+    gap: 10px;
+    padding: 0 8px;
+    overflow-x: auto;
+    scrollbar-width: thin;
+  }
+  .reviewBar .changeViews { gap: 10px; }
+  .reviewBar .changeViews button { gap: 4px; min-height: 34px; white-space: nowrap; }
+  .reviewBar .barAction { flex: none; white-space: nowrap; }
+  .reviewBar .unreadInbox { display: flex; }
+  .reviewBar .unreadSummary { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); }
+  .reviewBar .unreadTargets { overflow: visible; }
+}
+
 .emptyJump {
   display: flex;
   flex-wrap: wrap;

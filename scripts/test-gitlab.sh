@@ -17,7 +17,8 @@ case "$mode:$(uname -s):$(uname -m)" in
 esac
 
 mkdir -p "$project_root/artifacts/ci"
-exec > >(tee "$project_root/artifacts/ci/$mode.log") 2>&1
+# Wait for tee to flush the artifact and propagate failures from either process.
+(
 
 if [[ "$mode" == "linux" ]]; then
   apt-get update
@@ -117,3 +118,4 @@ if [[ "$mode" == "linux" ]]; then
 else
   bash scripts/test-macos.sh
 fi
+) 2>&1 | tee "$project_root/artifacts/ci/$mode.log"

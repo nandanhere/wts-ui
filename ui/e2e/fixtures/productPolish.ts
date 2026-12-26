@@ -106,8 +106,7 @@ export async function mountProduct(page: Page, origin: string, options: { theme?
     if (path === "/api/v1/reviews/gitlab" || path === "/api/v1/reviews/github") return sendJson(route, { schemaVersion: 1, state: "fresh", reviews: [], fetchedAtUnixMs: now, detail: "No review requests in this isolated fixture." });
     const discussionMatch = path.match(/^\/api\/v1\/reviews\/gitlab\/([^/]+)\/16\/discussions$/);
     if (discussionMatch) {
-      const snapshot = discussions(decodeURIComponent(discussionMatch[1]));
-      if (options.longConversationPath) snapshot.discussions[0].filePath = options.longConversationPath;
+      const snapshot = discussions(decodeURIComponent(discussionMatch[1]), options.longConversationPath);
       return sendJson(route, snapshot);
     }
     if (path === "/api/v1/integrations/activity-watch/status") return sendJson(route, { state: "unavailable", installation: "unknown", endpoint: "http://127.0.0.1:5600", capabilities: ["status"], diagnosticCode: "connectionFailed", detail: "ActivityWatch is not connected in this isolated browser fixture." });

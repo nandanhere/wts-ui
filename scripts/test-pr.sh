@@ -57,6 +57,11 @@ if [[ "${WTS_EXTRA_BROWSER_CONFIGS:-0}" == "1" ]]; then
       npm --prefix ui exec -- playwright test \
         --config "ui/playwright.${extra_config}.config.ts"
   done
+else
+  run_step \
+    "Branch menu, planning navigation, and narrow review" \
+    npm --prefix ui exec -- playwright test \
+      --config ui/playwright.product-polish.config.ts --grep @pr-layout
 fi
 if [[ "${WTS_SKIP_PERFORMANCE:-0}" != "1" ]]; then
   run_step \
