@@ -516,6 +516,67 @@ test("nightly self-host workflow is scheduled, manual, and release-capable", asy
   assert.match(selfHost, /ui\/playwright-report/);
 });
 
+test("self-host evidence redacts credential lines from plain text logs", async () => {
+  const fixtureRoot = await mkdtemp(join(tmpdir(), "wts-selftest-logredact-"));
+  const fakeBin = join(fixtureRoot, "bin");
+  const evidenceRoot = join(fixtureRoot, "evidence");
+  const disposableRoot = join(fixtureRoot, "wts-selfhost-e2e.logredact");
+  const fakeNpx = join(fakeBin, "npx");
+  await mkdir(fakeBin, { recursive: true });
+  await writeFile(
+    fakeNpx,
+    `#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="${disposableRoot}"
+mkdir -p "$runtime_root/workspaces/wts/.wts/logs"
+printf '%s\\n' "$runtime_root" > "$WTS_SELFHOST_E2E_RUNTIME_MARKER"
+printf '%s\\n' '{"schemaVersion":1,"workspaceId":"ws-logredact","workspacePath":"${disposableRoot}/workspaces/wts"}' > "$runtime_root/workspaces/wts/.wts/verification-result.json"
+printf '%s\\n' 'Authorization: Bearer synthetic-test-only' 'API_KEY=synthetic-test-only' 'Set-Cookie: session=synthetic-test-only' 'Compilation failed in crates/example.rs' > "$runtime_root/workspaces/wts/.wts/logs/test.log"
+exit 7
+`,
+    { mode: 0o755 },
+  );
+
+  const result = spawnSync("bash", ["scripts/run-selfhost-e2e.sh"], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH}`,
+      TMPDIR: fixtureRoot,
+      WTS_SELFHOST_E2E_EVIDENCE_DIR: evidenceRoot,
+    },
+  });
+  assert.equal(result.status, 7, result.stderr);
+
+  const runs = await readdir(evidenceRoot);
+  assert.equal(runs.length, 1);
+  const bundleRoot = join(evidenceRoot, runs[0]);
+  const bundleFiles = await readdir(bundleRoot);
+  const logName = bundleFiles.find((name) => name.endsWith(".log"));
+  assert.ok(logName, `the bundle keeps the failed check log: ${bundleFiles}`);
+
+  // Read every output file, including the manifest.
+  const outputs = [];
+  for (const name of bundleFiles) {
+    outputs.push(await readFile(join(bundleRoot, name), "utf8"));
+  }
+  const captured = outputs.join("\n");
+  assert.doesNotMatch(captured, /synthetic-test-only/);
+  assert.match(captured, /\[redacted credential line\]/);
+  assert.match(captured, /\[redacted api_key value\]/);
+  // The artifact still identifies the failed check.
+  assert.match(captured, /Compilation failed in crates\/example\.rs/);
+  assert.match(captured, /verification-result\.json/);
+
+  const manifest = JSON.parse(
+    await readFile(join(bundleRoot, "manifest.json"), "utf8"),
+  );
+  assert.equal(manifest.redacted, true);
+  const logEntry = manifest.files.find((file) => file.file === logName);
+  assert.ok(logEntry, "the manifest records the log file");
+});
+
 test("failed self-host runs redact evidence and remove their isolated runtime", async () => {
   const fixtureRoot = await mkdtemp(join(tmpdir(), "wts-selftest-contract-"));
   const fakeBin = join(fixtureRoot, "bin");

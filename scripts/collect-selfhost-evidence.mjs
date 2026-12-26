@@ -24,6 +24,10 @@ const ALLOWED_FILES = new Set([
 const ALLOWED_LOG_SUFFIX = ".log";
 const SENSITIVE_KEY =
   /(access.?key|api.?key|authorization|cookie|credential|password|private.?key|secret|token)/i;
+const CREDENTIAL_HEADER_LINE =
+  /^\s*(?:authorization|proxy-authorization|www-authenticate|cookie|set-cookie)\s*[=:]/i;
+const ASSIGNMENT_LINE = /^\s*([A-Za-z0-9_.-]+)\s*[=:]\s*(\S.*)$/;
+const BEARER_TOKEN = /bearer\s+\S+/gi;
 const ABSOLUTE_PATH = /\/(?:[^/\s"']+\/)+[^/\s"',)}\]]+/g;
 
 function usage() {
@@ -63,6 +67,24 @@ function sanitizeString(value, runtimeRoots) {
     }
     return `[absolute-path]/${basename(candidate)}`;
   });
+}
+
+// Plain text logs never carry credential values into an uploaded artifact.
+// A redacted line keeps its diagnostic identity; the value does not survive.
+function redactLogText(text) {
+  return text
+    .split("\n")
+    .map((line) => {
+      if (CREDENTIAL_HEADER_LINE.test(line)) {
+        return "[redacted credential line]";
+      }
+      const assignment = ASSIGNMENT_LINE.exec(line);
+      if (assignment && SENSITIVE_KEY.test(assignment[1])) {
+        return `[redacted ${assignment[1].toLowerCase()} value]`;
+      }
+      return line.replace(BEARER_TOKEN, "[redacted bearer token]");
+    })
+    .join("\n");
 }
 
 function sanitize(value, runtimeRoots, key = "") {
@@ -177,10 +199,12 @@ async function main() {
     let serialized;
     let isText = sourceRelativePath.endsWith(".log");
     if (isText) {
-      serialized = sanitizeString(source.toString("utf8"), [
-        runtimeRoot,
-        requestedRuntimeRoot,
-      ]);
+      serialized = redactLogText(
+        sanitizeString(source.toString("utf8"), [
+          runtimeRoot,
+          requestedRuntimeRoot,
+        ]),
+      );
       if (!serialized.endsWith("\n")) {
         serialized = `${serialized}\n`;
       }
