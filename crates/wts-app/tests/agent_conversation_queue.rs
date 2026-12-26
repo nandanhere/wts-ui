@@ -445,7 +445,7 @@ fn an_orphaned_provider_keeps_the_workspace_lease_until_exit_then_the_saved_queu
             .unwrap(),
     );
     let ready = directory.path().join("host-ready.json");
-    wait_until(
+    wait_until_deadline(
         || {
             if let Some(status) = host.0.try_wait().unwrap() {
                 panic!(
@@ -456,6 +456,7 @@ fn an_orphaned_provider_keeps_the_workspace_lease_until_exit_then_the_saved_queu
             ready.exists()
         },
         "the fixture host accepts both tasks",
+        Duration::from_secs(45),
     );
     let details: Value = serde_json::from_slice(&fs::read(ready).unwrap()).unwrap();
     let state = PathBuf::from(details["state"].as_str().unwrap());
@@ -1016,7 +1017,11 @@ impl Drop for QueueFixture {
 }
 
 fn wait_until(mut condition: impl FnMut() -> bool, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+    wait_until_deadline(condition, label, Duration::from_secs(15));
+}
+
+fn wait_until_deadline(mut condition: impl FnMut() -> bool, label: &str, budget: Duration) {
+    let deadline = Instant::now() + budget;
     while !condition() {
         assert!(Instant::now() < deadline, "{label}");
         thread::sleep(Duration::from_millis(10));

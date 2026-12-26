@@ -424,36 +424,54 @@ impl LocalWtsService {
         &self,
         workspace_id: Uuid,
     ) -> Result<Arc<fs::File>, LocalWtsError> {
+        self.lease_workspace_agent_operation_with_wait(workspace_id, std::time::Duration::ZERO)
+    }
+
+    /// Claims the workspace operation lease. `wait` bounds how long a dying
+    /// holder may keep the claim before this call gives up: verification
+    /// calls wait, because the previous verification's check grandchildren
+    /// inherit the lease and can still be exiting; agent-turn callers pass
+    /// zero, because a live holder is exactly what they must not cross.
+    pub(crate) fn lease_workspace_agent_operation_with_wait(
+        &self,
+        workspace_id: Uuid,
+        wait: std::time::Duration,
+    ) -> Result<Arc<fs::File>, LocalWtsError> {
         let store = &self.inner.agent_conversations;
-        let _guard = store
-            .lock
-            .lock()
-            .map_err(|_| LocalWtsError::AgentConversationUnavailable)?;
-        let _disk = store.disk_lock()?;
-        for id in store.ids()? {
-            let conversation = store.read(id)?;
-            if conversation.workspace_id == workspace_id && conversation.active_session_id.is_some()
-            {
-                eprintln!("[lease-probe] conversation {} claims the workspace", id);
-                return Err(LocalWtsError::AgentConversationBusy);
+        let deadline = std::time::Instant::now() + wait;
+        loop {
+            let _guard = store
+                .lock
+                .lock()
+                .map_err(|_| LocalWtsError::AgentConversationUnavailable)?;
+            let _disk = store.disk_lock()?;
+            let mut conversation_claims = false;
+            for id in store.ids()? {
+                let conversation = store.read(id)?;
+                if conversation.workspace_id == workspace_id
+                    && conversation.active_session_id.is_some()
+                {
+                    conversation_claims = true;
+                    break;
+                }
+            }
+            let lease = if conversation_claims {
+                Err(LocalWtsError::AgentConversationBusy)
+            } else {
+                store.workspace_operation_lease(workspace_id)
+            };
+            match lease {
+                Ok(lease) => return Ok(Arc::new(lease)),
+                Err(LocalWtsError::AgentConversationBusy)
+                    if std::time::Instant::now() < deadline =>
+                {
+                    drop(_disk);
+                    drop(_guard);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+                Err(error) => return Err(error),
             }
         }
-        let lease = store.workspace_operation_lease(workspace_id);
-        if let Err(error) = lease {
-            let claimed = store
-                .ids()?
-                .into_iter()
-                .filter_map(|id| store.read(id).ok())
-                .any(|conversation| {
-                    conversation.workspace_id == workspace_id
-                        && conversation.active_session_id.is_some()
-                });
-            eprintln!(
-                "[lease-probe] busy: flock={error:?} conversation_claims={claimed}"
-            );
-            return Err(error);
-        }
-        lease.map(Arc::new)
     }
 
     /// Waits until the workspace operation lease is free. The check children

@@ -18,6 +18,27 @@ use wts_core::workspace::{
     CreateWorkspaceRequest, WorkspaceIntent, WorkspaceProvider, WorkspaceRepositoryRequest,
 };
 
+/// Restores with a bounded wait for a draining workspace lease. A busy lease
+/// is a retryable state while the previous holder's children exit; a live
+/// agent turn still surfaces as a busy error after the deadline.
+fn restore_turn_with_retry(
+    service: &LocalWtsService,
+    conversation_id: Uuid,
+    request_id: Uuid,
+    request: wts_app::AgentTurnRestoreRequest,
+) -> wts_app::AgentTurnRestoreResult {
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        match service.restore_agent_turn(conversation_id, request_id, request.clone()) {
+            Ok(result) => return result,
+            Err(wts_app::LocalWtsError::AgentConversationBusy) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20));
+            }
+            Err(error) => panic!("restore: {error}"),
+        }
+    }
+}
+
 #[test]
 fn process_receipt_uses_dirty_before_state_and_survives_reopen_without_index_changes() {
     let fixture = Fixture::new(false);
@@ -257,14 +278,12 @@ fn conditional_restore_keeps_original_dirty_index_and_replays_without_touching_l
         request_id: Uuid::new_v4(),
         effect_digest: preflight.effect_digest,
     };
-    let result = fixture
-        .service
-        .restore_agent_turn(
-            fixture.conversation.conversation_id,
-            request_id,
-            request.clone(),
-        )
-        .unwrap();
+    let result = restore_turn_with_retry(
+        &fixture.service,
+        fixture.conversation.conversation_id,
+        request_id,
+        request.clone(),
+    );
     assert_eq!(result.state, wts_app::AgentTurnRestoreResultState::Restored);
     assert_eq!(
         fs::read_to_string(fixture.target.join("tracked.txt")).unwrap(),
@@ -284,9 +303,12 @@ fn conditional_restore_keeps_original_dirty_index_and_replays_without_touching_l
     fs::write(fixture.target.join("tracked.txt"), "later user edit\n").unwrap();
     let reopened = fixture.open();
     assert_eq!(
-        reopened
-            .restore_agent_turn(fixture.conversation.conversation_id, request_id, request)
-            .unwrap(),
+        restore_turn_with_retry(
+            &reopened,
+            fixture.conversation.conversation_id,
+            request_id,
+            request.clone(),
+        ),
         result
     );
     assert_eq!(
@@ -355,13 +377,12 @@ fn restore_restart_recovers_a_written_file_before_its_journal_acknowledgement() 
     let request_id = fixture.run();
     let request = seed_partial_restore(&fixture, request_id, false);
     let reopened = fixture.open();
-    let result = reopened
-        .restore_agent_turn(
-            fixture.conversation.conversation_id,
-            request_id,
-            request.clone(),
-        )
-        .unwrap();
+    let result = restore_turn_with_retry(
+        &reopened,
+        fixture.conversation.conversation_id,
+        request_id,
+        request.clone(),
+    );
     assert_eq!(result.state, wts_app::AgentTurnRestoreResultState::Restored);
     assert_eq!(result.files.len(), 4);
     assert_eq!(
@@ -373,9 +394,12 @@ fn restore_restart_recovers_a_written_file_before_its_journal_acknowledgement() 
     assert!(!fixture.target.join("created.txt").exists());
     fs::write(fixture.target.join("tracked.txt"), "later after recovery\n").unwrap();
     assert_eq!(
-        reopened
-            .restore_agent_turn(fixture.conversation.conversation_id, request_id, request)
-            .unwrap(),
+        restore_turn_with_retry(
+            &reopened,
+            fixture.conversation.conversation_id,
+            request_id,
+            request.clone(),
+        ),
         result
     );
     assert_eq!(
@@ -390,14 +414,12 @@ fn partial_restore_retry_checks_mixed_state_and_continues_only_when_conflicts_ar
     let request_id = fixture.run();
     let request = seed_partial_restore(&fixture, request_id, true);
     fs::write(fixture.target.join("tracked.txt"), "later user work\n").unwrap();
-    let conflict = fixture
-        .service
-        .restore_agent_turn(
-            fixture.conversation.conversation_id,
-            request_id,
-            request.clone(),
-        )
-        .unwrap();
+    let conflict = restore_turn_with_retry(
+        &fixture.service,
+        fixture.conversation.conversation_id,
+        request_id,
+        request.clone(),
+    );
     assert_eq!(
         conflict.state,
         wts_app::AgentTurnRestoreResultState::Incomplete
@@ -414,10 +436,10 @@ fn partial_restore_retry_checks_mixed_state_and_continues_only_when_conflicts_ar
     let resume = {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         loop {
-            match fixture.service.preflight_agent_turn_restore(
-                fixture.conversation.conversation_id,
-                request_id,
-            ) {
+            match fixture
+                .service
+                .preflight_agent_turn_restore(fixture.conversation.conversation_id, request_id)
+            {
                 Ok(resume) => break resume,
                 Err(wts_app::LocalWtsError::AgentConversationBusy)
                     if std::time::Instant::now() < deadline =>

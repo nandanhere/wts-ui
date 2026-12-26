@@ -5027,7 +5027,13 @@ impl LocalWtsService {
         let operation = if matches!(&selection, VerificationSelection::BoundCheck { .. }) {
             None
         } else {
-            Some(self.lease_workspace_agent_operation(workspace_id)?)
+            // Verification calls wait for a dying holder: the previous
+            // verification's check grandchildren inherit the lease and can
+            // still be exiting. Agent turns keep the instant busy.
+            Some(self.lease_workspace_agent_operation_with_wait(
+                workspace_id,
+                std::time::Duration::from_secs(10),
+            )?)
         };
         let operation_leases = operation.into_iter().collect::<Vec<_>>();
         let cancellation = Arc::new(AtomicBool::new(false));
