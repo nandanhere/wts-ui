@@ -1,8 +1,9 @@
 # Handoff — stabilization branch `fix/wts-stabilization`
 
-- **Date:** 2026-12-26
-- **Status:** The branch is local. Resolve the three review findings below
-  before merge. Start with the log collector.
+- **Date:** 2026-12-28
+- **Status:** The local branch `review/selfhost-evidence` starts at
+  `1dfd86c`. Repeat the self-host tests on a host that permits loopback
+  listeners before merge.
 - **Full context:** read `docs/product-direction-assessment.md` alongside this
   handoff. It records the initial findings, the validation evidence, and the
   product feasibility table.
@@ -49,7 +50,7 @@ Thirteen commits, in order:
 12. `18c705d` — check logs are kept as sanitized text.
 13. `022843f` — the assessment records the remaining self-hosting defect.
 
-## Validation state
+## Initial validation before the review
 
 | Check | Result |
 |---|---|
@@ -131,19 +132,19 @@ All three findings are resolved on this branch.
 
 ### Finding 1 — resolved
 
-`collect-selfhost-evidence.mjs` now runs every plain text log through a
-credential redactor before it writes the artifact. Credential header lines
-(`Authorization`, `Cookie`, `Set-Cookie`, and similar) become
-`[redacted credential line]`. Sensitive assignments keep their key and lose
-their value, so `API_KEY=…` becomes `[redacted api_key value]`. Inline bearer
-tokens lose their value. Every other line passes through, so the artifact
-still names the failed check.
+The first redactor missed prefixed assignments, JSON in plain text logs,
+and credentials in filenames. The regression test reproduced all three
+cases with synthetic values.
 
-The regression test `self-host evidence redacts credential lines from plain
-text logs` writes the review's synthetic lines plus a harmless error, runs
-the collector through the gate script, and reads every output file including
-the manifest. It failed against the preceding implementation and passes
-against this one.
+The collector now exports fixed diagnostic labels for check and runtime
+logs. It keeps known repository test names and uses generic names for
+other logs. The same names apply to skipped files in the manifest.
+Unknown log messages stay out of the bundle. This change applies only
+to log files. Structured evidence uses the existing JSON sanitizer.
+
+The test runs the failure collector and checks every output file. It
+also checks that the bundle identifies the Cargo check, the compilation
+failure, and the runtime bind error.
 
 ### Finding 2 — resolved
 
@@ -233,6 +234,14 @@ report promotion, and the targeted rerun.
   point the observer at a fixture directory first. The mvp_flow fixture
   already does this through the new constructor.
 
+## Local verification on 28 December
+
+All 29 continuous self-test contracts passed. The production UI build
+passed with a chunk size warning. In the existing Rust test binary,
+16 tests passed and one Go integration test was ignored. The sandbox
+denied the loopback bind in 12 runtime tests. The browser tests also
+require a listener, so the two repeat runs remain open.
+
 ## Suggested next steps, in order
 
 1. Run the CI harness and the affected Rust tests. Run
@@ -240,8 +249,8 @@ report promotion, and the targeted rerun.
    any failure and retain the sanitized evidence.
 2. After approval, push the branch and open a pull request. Verify the PR
    gate and run WTS on WTS on the branch before merge.
-4. Run the real-workspace WebKit audit against a local `wtsd` (command
+3. Run the real-workspace WebKit audit against a local `wtsd` (command
    above).
-5. Start the P0 product work with the assessment as the plan: persist the
+4. Start the P0 product work with the assessment as the plan: persist the
    open tab, filter, and scroll offset per workspace, and restore them in
    `workspaceFromView`.

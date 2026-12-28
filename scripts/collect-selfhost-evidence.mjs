@@ -24,10 +24,6 @@ const ALLOWED_FILES = new Set([
 const ALLOWED_LOG_SUFFIX = ".log";
 const SENSITIVE_KEY =
   /(access.?key|api.?key|authorization|cookie|credential|password|private.?key|secret|token)/i;
-const CREDENTIAL_HEADER_LINE =
-  /^\s*(?:authorization|proxy-authorization|www-authenticate|cookie|set-cookie)\s*[=:]/i;
-const ASSIGNMENT_LINE = /^\s*([A-Za-z0-9_.-]+)\s*[=:]\s*(\S.*)$/;
-const BEARER_TOKEN = /bearer\s+\S+/gi;
 const ABSOLUTE_PATH = /\/(?:[^/\s"']+\/)+[^/\s"',)}\]]+/g;
 
 function usage() {
@@ -69,22 +65,35 @@ function sanitizeString(value, runtimeRoots) {
   });
 }
 
-// Plain text logs never carry credential values into an uploaded artifact.
-// A redacted line keeps its diagnostic identity; the value does not survive.
-function redactLogText(text) {
-  return text
-    .split("\n")
-    .map((line) => {
-      if (CREDENTIAL_HEADER_LINE.test(line)) {
-        return "[redacted credential line]";
-      }
-      const assignment = ASSIGNMENT_LINE.exec(line);
-      if (assignment && SENSITIVE_KEY.test(assignment[1])) {
-        return `[redacted ${assignment[1].toLowerCase()} value]`;
-      }
-      return line.replace(BEARER_TOKEN, "[redacted bearer token]");
-    })
-    .join("\n");
+// Log lines and filenames can both contain credentials. Emit fixed labels only.
+const LOG_DIAGNOSTICS = [
+  [/AddrInUse|address already in use/i, "Address already in use"],
+  [/permission denied|operation not permitted/i, "Permission denied"],
+  [/compilation failed|could not compile/i, "Compilation failed"],
+  [/test result: FAILED|^test .* \.\.\. FAILED$/m, "Tests failed"],
+  [/panicked at/, "Process panicked"],
+  [/timed out|deadline exceeded/i, "Time limit exceeded"],
+  [/StartupExited/, "Service exited during startup"],
+];
+
+function summarizeLog(text) {
+  const labels = LOG_DIAGNOSTICS
+    .filter(([pattern]) => pattern.test(text))
+    .map(([, label]) => label);
+  return labels.length ? labels.join("\n") + "\n" : "Log content omitted.\n";
+}
+
+function evidenceName(path) {
+  const name = basename(path);
+  if (!name.endsWith(ALLOWED_LOG_SUFFIX)) return name;
+  if (basename(join(path, "..")) === "runtime-logs") {
+    if (name.endsWith(".stderr.log")) return "runtime.stderr.log";
+    if (name.endsWith(".stdout.log")) return "runtime.stdout.log";
+    return "runtime.log";
+  }
+  return /^repo-\d{1,6}-(?:(?:cargo|npm)-test|(?:go|python)-test-\d{1,6})\.log$/.test(name)
+    ? name
+    : "check.log";
 }
 
 function sanitize(value, runtimeRoots, key = "") {
@@ -189,35 +198,27 @@ async function main() {
   let outputBytes = 0;
 
   for (const [index, sourcePath] of sourceFiles.entries()) {
+    const sourceName = evidenceName(sourcePath);
     const source = await readFile(sourcePath);
     const sourceRelativePath = relative(runtimeRoot, sourcePath);
     if (source.byteLength > MAX_SOURCE_BYTES) {
       manifest.skipped.push({
-        file: basename(sourcePath),
+        file: sourceName,
         reason: "source-too-large",
       });
       continue;
     }
 
     let serialized;
-    let isText = sourceRelativePath.endsWith(".log");
-    if (isText) {
-      serialized = redactLogText(
-        sanitizeString(source.toString("utf8"), [
-          runtimeRoot,
-          requestedRuntimeRoot,
-        ]),
-      );
-      if (!serialized.endsWith("\n")) {
-        serialized = `${serialized}\n`;
-      }
+    if (sourceName.endsWith(ALLOWED_LOG_SUFFIX)) {
+      serialized = summarizeLog(source.toString("utf8"));
     } else {
       let parsed;
       try {
         parsed = JSON.parse(source.toString("utf8"));
       } catch {
         manifest.skipped.push({
-          file: basename(sourcePath),
+          file: sourceName,
           reason: "invalid-json",
         });
         continue;
@@ -231,15 +232,13 @@ async function main() {
     const bytes = Buffer.byteLength(serialized);
     if (outputBytes + bytes > MAX_OUTPUT_BYTES) {
       manifest.skipped.push({
-        file: basename(sourcePath),
+        file: sourceName,
         reason: "bundle-limit",
       });
       break;
     }
 
-    const destinationName = `${String(index + 1).padStart(2, "0")}-${basename(
-      sourcePath,
-    )}`;
+    const destinationName = `${String(index + 1).padStart(2, "0")}-${sourceName}`;
     await writeFile(join(outputRoot, destinationName), serialized, {
       flag: "wx",
       mode: 0o600,
@@ -247,7 +246,7 @@ async function main() {
     outputBytes += bytes;
     manifest.files.push({
       file: destinationName,
-      sourceKind: basename(sourcePath),
+      sourceKind: sourceName,
       sourceScopeHash: createHash("sha256")
         .update(sourceRelativePath)
         .digest("hex"),
