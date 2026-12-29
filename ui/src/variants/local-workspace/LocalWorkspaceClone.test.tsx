@@ -137,7 +137,8 @@ it.each(["foreground", "Kanban"])("saves the requested full-clone branch after %
   }), expect.any(String));
 });
 
-it("preserves repository choices and plan settings across a deferred clone", async () => {
+// This flow reviews the plan twice. A loaded Linux runner took 15.8 seconds.
+it("preserves repository choices and plan settings across a deferred clone", { timeout: 30_000 }, async () => {
   const { user, dialog, local, cloned, finishClone, reviewServices, editServices } = await startBackgroundClone();
   await user.click(within(dialog).getByRole("button", { name: /Review repositories/i }));
   fireEvent.change(within(dialog).getByRole("combobox", { name: new RegExp(`^Base branch for ${local.label}`) }), {
