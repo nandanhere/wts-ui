@@ -534,7 +534,7 @@ mkdir -p "$runtime_root/workspaces/wts/.wts/runtime-logs"
 printf '%s\\n' 'INFO password=synthetic-test-only' 'Address already in use' > "$runtime_root/workspaces/wts/.wts/runtime-logs/synthetic-test-only.stderr.log"
 printf '%s\\n' "$runtime_root" > "$WTS_SELFHOST_E2E_RUNTIME_MARKER"
 printf '%s\\n' '{"schemaVersion":1,"workspaceId":"ws-logredact","workspacePath":"${disposableRoot}/workspaces/wts"}' > "$runtime_root/workspaces/wts/.wts/verification-result.json"
-printf '%s\\n' 'Authorization: Bearer synthetic-test-only' 'API_KEY=synthetic-test-only' 'Set-Cookie: session=synthetic-test-only' 'INFO API_KEY=synthetic-test-only' '{"password":"synthetic-test-only"}' 'Compilation failed in crates/example.rs' > "$runtime_root/workspaces/wts/.wts/logs/repo-1-cargo-test.log"
+printf '%s\\n' 'Authorization: Bearer synthetic-test-only' 'API_KEY=synthetic-test-only' 'Set-Cookie: session=synthetic-test-only' 'INFO API_KEY=synthetic-test-only' '{"password":"synthetic-test-only"}' 'Compilation failed in crates/example.rs' 'The system library gdk-3.0 required by synthetic-test-only was not found' 'No space left on device' > "$runtime_root/workspaces/wts/.wts/logs/repo-1-cargo-test.log"
 exit 7
 `,
     { mode: 0o755 },
@@ -567,6 +567,8 @@ exit 7
   const captured = outputs.join("\n");
   assert.doesNotMatch(captured, /synthetic-test-only/);
   assert.doesNotMatch(captured, /example\.rs/);
+  assert.match(captured, /Missing GTK or WebKit development package/);
+  assert.match(captured, /Disk full/);
   assert.match(await readFile(join(bundleRoot, logName), "utf8"), /Compilation failed/);
   const runtimeLog = bundleFiles.find(name => name.endsWith("runtime.stderr.log"));
   assert.ok(runtimeLog);

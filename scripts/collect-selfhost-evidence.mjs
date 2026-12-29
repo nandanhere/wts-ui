@@ -67,6 +67,8 @@ function sanitizeString(value, runtimeRoots) {
 
 // Log lines and filenames can both contain credentials. Emit fixed labels only.
 const LOG_DIAGNOSTICS = [
+  [/system library .*(?:webkit2gtk|gtk\+-3|gdk-3|javascriptcoregtk).*not found/i, "Missing GTK or WebKit development package"],
+  [/no space left on device/i, "Disk full"],
   [/AddrInUse|address already in use/i, "Address already in use"],
   [/permission denied|operation not permitted/i, "Permission denied"],
   [/compilation failed|could not compile/i, "Compilation failed"],

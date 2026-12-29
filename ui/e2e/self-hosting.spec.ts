@@ -297,10 +297,8 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Not run" })).toBeVisible();
 
   await page.getByRole("button", { name: "Run all" }).click();
-  // The cold Rust check builds the whole workspace; hosted runners need well
-  // over twelve minutes for it. Once all three checks pass, several
-  // identical "Passed" labels render, so poll the persisted trusted result
-  // and assert the promoted row's own status badge.
+  // Poll the trusted result only while the run can still make progress.
+  // A terminal failure must reach the assertions without a 30-minute wait.
   const resultPath = join(evidencePath, "verification-result.json");
   await expect
     .poll(
@@ -316,7 +314,7 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
       },
       { timeout: 30 * 60_000 },
     )
-    .toBe("passed");
+    .toMatch(/^(passed|failed|blocked|cancelled)$/);
 
   const result = JSON.parse(
     await readFile(resultPath, "utf8"),
