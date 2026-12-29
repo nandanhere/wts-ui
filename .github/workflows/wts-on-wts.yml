@@ -32,7 +32,9 @@ jobs:
         with:
           node-version: 22.13.1
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
 
       - name: Use Rust 1.95
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master snapshot
@@ -44,6 +46,12 @@ jobs:
 
       - name: Install UI dependencies
         run: npm ci --prefix ui
+
+      - name: Install root dependencies for the browser driver
+        run: npm ci --include=dev
+
+      - name: Check the browser driver on a clean runner
+        run: node --input-type=module -e "await import('./scripts/wts-browser-driver.mjs')"
 
       - name: Install Chromium and system dependencies
         run: npm --prefix ui exec -- playwright install --with-deps chromium webkit

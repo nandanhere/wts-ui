@@ -26,6 +26,23 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Validate SonarQube configuration
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
+        run: |
+          node --input-type=module <<'NODE'
+          if (!process.env.SONAR_TOKEN?.trim()) {
+            console.error("::error::Set the SONAR_TOKEN Actions secret for this repository.");
+            process.exitCode = 1;
+          }
+          const url = URL.parse(process.env.SONAR_HOST_URL || "");
+          if (!url || !["https:", "http:"].includes(url.protocol) || url.username || url.password) {
+            console.error("::error::Set SONAR_HOST_URL to the full HTTP or HTTPS server URL without credentials.");
+            process.exitCode = 1;
+          }
+          NODE
+
       - name: SonarQube scan
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:

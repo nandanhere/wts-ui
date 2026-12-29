@@ -112,6 +112,7 @@ case "$(rustc --version)" in
 esac
 
 npm ci --prefix ui
+npm ci --include=dev
 if [[ "$mode" == "linux" ]]; then
   npm --prefix ui exec -- playwright install --with-deps chromium
   bash scripts/test-pr.sh

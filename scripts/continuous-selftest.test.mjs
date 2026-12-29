@@ -136,6 +136,7 @@ test("GitLab Linux installs isolated tools and runs the complete browser gate", 
   assert.ok(result.commands.some(({ command, args }) => command === "curl" && args.at(-1).endsWith("node-v22.13.1-linux-x64.tar.gz")));
   assertRustInstallerDownloads(result, "x86_64-unknown-linux-gnu");
   assert.ok(result.commands.some(({ command, args }) => command === "apt-get" && args.includes("libwebkit2gtk-4.1-dev")));
+  assert.ok(result.commands.some(({ command, args }) => command === "npm" && args.join(" ") === "ci --include=dev"));
   assert.ok(result.commands.some(({ command, args }) => command === "npm" && args.includes("--with-deps")));
   assert.ok(result.commands.some(({ command, args }) => command === "npm" && JSON.stringify(args) === JSON.stringify(browserGateArguments)));
   for (const invocation of result.commands.filter(({ command }) => command === "cargo")) {
@@ -655,4 +656,19 @@ test("each nightly suite can run after an earlier test failure and keeps separat
     if (suite !== "selfhost") assert.ok(step.includes(`--output artifacts/browser/${suite}`));
   }
   assert.match(steps.find(step => step.startsWith("Upload self-host")), /artifacts\/browser/);
+});
+
+test("SonarQube rejects missing settings without printing credentials", async () => {
+  const workflow = await readProjectFile(".github/workflows/sonarqube.yml");
+  const script = workflow.split("<<'NODE'\n")[1].split("\n          NODE")[0];
+  for (const [token, host, status] of [
+    ["", "", 1], ["", "https://example.org", 1], ["test-token", "host", 1],
+    ["test-token", "https://user:pwd@example.org", 1], ["test-token", "https://example.org", 0],
+  ]) {
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8", env: { SONAR_TOKEN: token, SONAR_HOST_URL: host },
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.doesNotMatch(result.stderr + result.stdout, /test-token|user:pwd/);
+  }
 });
