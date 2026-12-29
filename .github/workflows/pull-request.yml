@@ -54,6 +54,17 @@ jobs:
             libayatana-appindicator3-dev \
             librsvg2-dev
 
+      - name: Install Graphify for the full-stack lab
+        run: |
+          python3 -m venv "$RUNNER_TEMP/graphify"
+          "$RUNNER_TEMP/graphify/bin/python" -m pip install graphifyy==0.9.137
+          mkdir -p "$RUNNER_TEMP/wts-tools"
+          ln -s "$RUNNER_TEMP/graphify/bin/graphify" "$RUNNER_TEMP/wts-tools/graphify"
+          echo "$RUNNER_TEMP/wts-tools" >> "$GITHUB_PATH"
+
+      - name: Check workspace graph indexing
+        run: bash scripts/check-graphify.sh
+
       - name: Install UI dependencies
         run: npm ci --prefix ui
 
@@ -85,7 +96,7 @@ jobs:
 
   macos-native:
     name: macOS native contracts and build
-    runs-on: macos-15
+    runs-on: macos-26
     timeout-minutes: 30
 
     steps:
