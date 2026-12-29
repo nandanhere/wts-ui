@@ -19,6 +19,7 @@ import {
 } from "../../lib/agentFeedbackNavigation";
 import {invalidateWorkspaceGitlabMergeRequests} from "./gitlabMergeRequestDiscovery";
 import {invalidateRepositoryReview} from "./repositoryReviewCache";
+import {createReturnState, readFilter, saveFilter, type WorkbenchTab} from "./workspaceReturnState";
 import {WorkspaceMemoryCache} from "./workspaceMemoryCache";
 import {clearPlanningWorkspaceCache} from "./planningWorkspaceCache";
 import {lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState} from "react";
@@ -310,7 +311,7 @@ export function resolveWorkspaceDropTarget(
     ? { type: "move", lane }
     : null;
 }
-type WorkbenchTab = "overview" | "planning" | "changes" | "verification";
+
 type Filter = "all" | Lane;
 type RegistryState = "loading" | "ready" | "error";
 type DeepLinkState = "idle" | "loading" | "ready" | "error";
@@ -364,32 +365,15 @@ function materializationCacheFor(
   return created;
 }
 
-const workspaceNavigationCaches = new WeakMap<WorkspaceClient, WorkspaceMemoryCache<{
-  tab: WorkbenchTab;
-  repositoryId: string;
-}>>();
+const returnStates = new WeakMap<WorkspaceClient, ReturnType<typeof createReturnState>>();
 
-const workspaceScrollCaches = new WeakMap<WorkspaceClient, WorkspaceMemoryCache<{ top: number; left: number }>>();
-
-function scrollCacheFor(client: WorkspaceClient) {
-  let cache = workspaceScrollCaches.get(client);
-  if (!cache) {
-    cache = new WorkspaceMemoryCache<{ top: number; left: number }>(96);
-    workspaceScrollCaches.set(client, cache);
-  }
-  return cache;
+function returnStateFor(client: WorkspaceClient) {
+  const existing = returnStates.get(client);
+  if (existing) return existing;
+  const state = createReturnState();
+  returnStates.set(client, state);
+  return state;
 }
-
-function navigationCacheFor(client: WorkspaceClient) {
-  let cache = workspaceNavigationCaches.get(client);
-  if (!cache) {
-    cache = new WorkspaceMemoryCache<{ tab: WorkbenchTab; repositoryId: string }>();
-    workspaceNavigationCaches.set(client, cache);
-  }
-  return cache;
-}
-
-
 
 function workspaceKey(view: WorkspaceView) {
   switch (view.intent.type) {
@@ -883,8 +867,14 @@ export function LocalWorkspace({
     () => materializationCacheFor(client),
     [client],
   );
-  const navigationCache = useMemo(() => navigationCacheFor(client), [client]);
-  const scrollCache = useMemo(() => scrollCacheFor(client), [client]);
+  const { navigation: navigationCache, scroll: scrollCache, flush } = useMemo(() => returnStateFor(client), [client]);
+  useEffect(() => {
+    window.addEventListener("pagehide", flush);
+    return () => {
+      window.removeEventListener("pagehide", flush);
+      flush();
+    };
+  }, [flush]);
   const workbenchScrollRef = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<
     "board" | "workbench" | "time" | "reviews" | "updates" | "agents"
@@ -968,7 +958,8 @@ export function LocalWorkspace({
   const [reloadRevision, setReloadRevision] = useState(0);
   const [search, setSearch] = useState("");
   const [searchExpanded, setSearchExpanded] = useState(false);
-  const [filter, setFilter] = useState<Filter>("all");
+  const [filter, setFilter] = useState<Filter>(readFilter);
+  useEffect(() => saveFilter(filter), [filter]);
   const [createOpen, setCreateOpen] = useState(initialCreateOpen);
   const [feedbackSelectionReturn, setFeedbackSelectionReturn] = useState<FeedbackSelectionReturn>();
   const feedbackReturnNavigationRef = useRef(-1);
@@ -4650,7 +4641,7 @@ export function LocalWorkspace({
             </Button>
           )}
         </SearchField>
-        {workspaceCounts.all > 1 && (
+        {(workspaceCounts.all > 1 || filter !== "all") && (
           <DropdownMenu.Root>
             <DropdownMenu.Trigger asChild>
               <button className={styles.filterMenuTrigger} type="button">

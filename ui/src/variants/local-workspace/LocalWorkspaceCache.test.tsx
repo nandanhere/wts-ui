@@ -7,6 +7,38 @@ import { LocalWorkspace } from "./LocalWorkspace";
 import { assistantMaterialization, deferred, selectWorkspaceView } from "./localWorkspaceTestHelpers";
 
 describe("workspace return state", () => {
+  it("restores the tab and scroll offset with a new client after restart", async () => {
+    const user = userEvent.setup();
+    const workspace = workspaceFixture();
+    const mount = () => render(<LocalWorkspace client={fakeWorkspaceClient({
+      list: workspaceListFixture([workspace]),
+    }).client} />);
+    const open = async () => user.click(await screen.findByRole("button", { name: /^Open TASK-42.* details$/i }));
+    const first = mount();
+    await open();
+    await selectWorkspaceView(user, "Plans & Kanban");
+    const viewport = () => document.querySelector<HTMLElement>('[data-ui="workspace.tab-content"]')!;
+    viewport().scrollTop = 219;
+    fireEvent.scroll(viewport());
+    first.unmount();
+    window.history.replaceState({}, "", "/");
+    mount();
+    await open();
+    expect(location.pathname).toContain("/planning");
+    expect(viewport().scrollTop).toBe(219);
+  });
+
+  it("keeps the board filter when the app restarts", async () => {
+    const user = userEvent.setup();
+    const mount = () => render(<LocalWorkspace client={fakeWorkspaceClient({ list: workspaceListFixture([workspaceFixture(), workspaceFixture({workspaceId: "ws_2"})]) }).client} />);
+    const first = mount();
+    await user.click(await screen.findByRole("button", { name: /All workspaces/i }));
+    await user.click(screen.getByRole("menuitem", { name: /Parked/i }));
+    first.unmount();
+    mount();
+    expect(await screen.findByRole("button", { name: /^Parked.*0/i })).toBeVisible();
+  });
+
   it("keeps a pending rename scoped to its workspace after navigation", async () => {
     const user = userEvent.setup();
     const first = workspaceFixture();
