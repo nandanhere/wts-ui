@@ -347,6 +347,7 @@ struct ManagedStack {
 }
 
 struct ManagedService {
+    _reservation: PortReservation,
     id: String,
     endpoint: RuntimeEndpoint,
     child: Child,
@@ -460,12 +461,12 @@ impl RuntimeSupervisor {
 
         for reserved_service in reserved {
             if cancellation.load(Ordering::Acquire) {
-                return Err(RuntimeError::Cancelled);
+                return Err(rollback_start(&mut services, RuntimeError::Cancelled));
             }
             let ReservedService {
                 request,
                 mut endpoint,
-                reservation,
+                mut reservation,
             } = reserved_service;
             let startup_timeout = request
                 .startup_timeout
@@ -480,27 +481,19 @@ impl RuntimeSupervisor {
             const MAX_START_ATTEMPTS: usize = 3;
             let mut attempts = 0usize;
             let deadline = Instant::now() + startup_timeout;
-            let mut reservation = Some(reservation);
             let service = loop {
                 if cancellation.load(Ordering::Acquire) {
-                    return Err(RuntimeError::Cancelled);
+                    return Err(rollback_start(&mut services, RuntimeError::Cancelled));
                 }
                 attempts += 1;
                 if attempts > MAX_START_ATTEMPTS || Instant::now() >= deadline {
-                    release_port(endpoint.port);
-                    let cleanup_complete = stop_services(&mut services);
-                    return if cleanup_complete {
-                        Err(RuntimeError::StartupTimedOut(request.id.clone()))
-                    } else {
-                        Err(RuntimeError::CleanupFailed)
-                    };
+                    return Err(rollback_start(
+                        &mut services,
+                        RuntimeError::StartupTimedOut(request.id.clone()),
+                    ));
                 }
-                // Close the reservation listener so the child can bind, and
-                // keep the claim registered (the reservation value is partly
-                // moved out, so its Drop no longer releases it).
-                if let Some(reserved) = reservation.take() {
-                    drop(reserved.listener);
-                }
+                // Keep the claim while the child takes over the socket.
+                drop(reservation.listener.take());
                 let environment = endpoint_environment_for(&services, &request.id, endpoint.port);
                 let (mut command, log_directory) = service_command(
                     &prepared.key,
@@ -508,19 +501,14 @@ impl RuntimeSupervisor {
                     &request,
                     &endpoint,
                     &environment,
-                )?;
-                let mut child = match command.spawn() {
-                    Ok(child) => child,
-                    Err(_) => {
-                        release_port(endpoint.port);
-                        let cleanup_complete = stop_services(&mut services);
-                        return if cleanup_complete {
-                            Err(RuntimeError::ProcessStartFailed(request.id))
-                        } else {
-                            Err(RuntimeError::CleanupFailed)
-                        };
-                    }
-                };
+                )
+                .map_err(|error| rollback_start(&mut services, error))?;
+                let mut child = command.spawn().map_err(|_| {
+                    rollback_start(
+                        &mut services,
+                        RuntimeError::ProcessStartFailed(request.id.clone()),
+                    )
+                })?;
                 let stderr_log_path = log_directory.join(format!("{}.stderr.log", request.id));
                 capture_child_output(&mut child, &log_directory, &request.id);
                 let now = now_unix_ms();
@@ -528,6 +516,7 @@ impl RuntimeSupervisor {
                     id: request.id.clone(),
                     endpoint: endpoint.clone(),
                     child,
+                    _reservation: reservation,
                     state: RuntimeServiceState::Starting,
                     exit_code: None,
                     started_at_unix_ms: now,
@@ -551,40 +540,22 @@ impl RuntimeSupervisor {
                     Err(RuntimeError::StartupExited(detail))
                         if detail.contains("AddrInUse") && attempts < MAX_START_ATTEMPTS =>
                     {
-                        // The port was taken between the reservation and the
-                        // child bind. Release this attempt's claim, then
-                        // reserve a fresh port for the next attempt.
-                        let _ = terminate_process_group(&mut service.child, service.reaped);
-                        release_port(endpoint.port);
-                        endpoint = match reserve_port(
-                            endpoint.port + 1,
-                            &services
-                                .iter()
-                                .map(|started| started.endpoint.port)
-                                .collect::<BTreeSet<_>>(),
-                        ) {
-                            Some(reservation) => RuntimeEndpoint {
-                                host: LOOPBACK_HOST.to_owned(),
-                                port: reservation.claim,
-                            },
-                            None => {
-                                let cleanup_complete = stop_services(&mut services);
-                                return if cleanup_complete {
-                                    Err(RuntimeError::PortUnavailable(request.id.clone()))
-                                } else {
-                                    Err(RuntimeError::CleanupFailed)
-                                };
-                            }
-                        };
+                        if terminate_process_group(&mut service.child, service.reaped).is_err() {
+                            services.push(service);
+                            return Err(rollback_start(&mut services, RuntimeError::CleanupFailed));
+                        }
+                        drop(service);
+                        reservation = reserve_retry_port(endpoint.port).ok_or_else(|| {
+                            rollback_start(
+                                &mut services,
+                                RuntimeError::PortUnavailable(request.id.clone()),
+                            )
+                        })?;
+                        endpoint.port = reservation.claim;
                     }
                     Err(error) => {
                         services.push(service);
-                        let cleanup_complete = stop_services(&mut services);
-                        return if cleanup_complete {
-                            Err(error)
-                        } else {
-                            Err(RuntimeError::CleanupFailed)
-                        };
+                        return Err(rollback_start(&mut services, error));
                     }
                 }
             };
@@ -933,45 +904,52 @@ fn reserve_services(
 /// reservation is released without a child.
 static CLAIMED_PORTS: Mutex<BTreeSet<u16>> = Mutex::new(BTreeSet::new());
 
-fn claim_port(port: u16) {
-    CLAIMED_PORTS
-        .lock()
-        .expect("claimed port registry")
-        .insert(port);
+fn rollback_start(services: &mut [ManagedService], error: RuntimeError) -> RuntimeError {
+    if stop_services(services) {
+        error
+    } else {
+        RuntimeError::CleanupFailed
+    }
 }
 
-fn release_port(port: u16) {
-    CLAIMED_PORTS
-        .lock()
-        .expect("claimed port registry")
-        .remove(&port);
-}
-
-/// A reservation that keeps its port out of `reserve_port` until the owning
-/// service stops. The listener is taken out when the child starts; the claim
-/// is released explicitly (by `stop_services`, by the retry, or when a start
-/// attempt gives up).
+/// The reservation moves into the managed service when the child starts.
 struct PortReservation {
     listener: Option<TcpListener>,
     claim: u16,
 }
 
+impl Drop for PortReservation {
+    fn drop(&mut self) {
+        CLAIMED_PORTS
+            .lock()
+            .expect("claimed port registry")
+            .remove(&self.claim);
+    }
+}
+
+fn reserve_retry_port(previous: u16) -> Option<PortReservation> {
+    // All outstanding reservations and running children still own their claims.
+    reserve_port(previous.checked_add(1)?, &BTreeSet::new())
+}
+
 fn reserve_port(preferred: u16, claimed_ports: &BTreeSet<u16>) -> Option<PortReservation> {
     (preferred..=u16::MAX)
         .filter(|port| !claimed_ports.contains(port))
-        .filter(|port| {
-            !CLAIMED_PORTS
+        .find_map(|port| {
+            // Claim first so we never bind during the handover to another child.
+            if !CLAIMED_PORTS
                 .lock()
                 .expect("claimed port registry")
-                .contains(port)
-        })
-        .find_map(|port| {
-            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?;
-            claim_port(port);
-            Some(PortReservation {
-                listener: Some(listener),
+                .insert(port)
+            {
+                return None;
+            }
+            let mut reservation = PortReservation {
+                listener: None,
                 claim: port,
-            })
+            };
+            reservation.listener = Some(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).ok()?);
+            Some(reservation)
         })
 }
 
@@ -1205,9 +1183,6 @@ fn stop_services(services: &mut [ManagedService]) -> bool {
             }
         }
         service.observed_at_unix_ms = now_unix_ms();
-        // The child held the port claim; nothing in this process may reserve
-        // it again until the owner stops.
-        release_port(service.endpoint.port);
     }
     cleanup_complete
 }
@@ -1562,18 +1537,22 @@ mod tests {
             .to_string_lossy()
             .into_owned();
 
+        let pending = available_port();
+        let mut third = helper_service(&root, "worker", pending);
+        third.depends_on = vec!["web".to_owned()];
         let error = supervisor
             .start_stack(RuntimeStackRequest {
                 workspace_id: Uuid::new_v4(),
                 stack_id: "rollback".to_owned(),
                 workspace_root: root,
-                services: vec![first, second],
+                services: vec![first, second, third],
             })
             .expect_err("second process cannot start");
 
         assert_eq!(error, RuntimeError::ProcessStartFailed("web".to_owned()));
         assert!(supervisor.list_stacks().expect("list stacks").is_empty());
         wait_until_port_can_bind(preferred);
+        assert!(!CLAIMED_PORTS.lock().unwrap().contains(&pending));
     }
 
     #[test]
@@ -1684,11 +1663,11 @@ mod tests {
         // stack reserving the same port.
         let preferred = available_port();
         let claimed = BTreeSet::new();
-        let reservation = reserve_port(preferred, &claimed).expect("first reservation");
+        let mut reservation = reserve_port(preferred, &claimed).expect("first reservation");
         assert_eq!(reservation.claim, preferred);
         // Close the listener: the operating system no longer holds the port,
         // which is exactly the handover window the claim must cover.
-        drop(reservation.listener);
+        drop(reservation.listener.take());
         // The claim must push a second reservation past the claimed port;
         // the listener is closed, so only the claim can do that.
         let again = reserve_port(preferred, &claimed).expect("a port is still available");
@@ -1696,13 +1675,11 @@ mod tests {
             again.claim, preferred,
             "the claim must block a second reservation of the same port"
         );
-        drop(again.listener);
-        release_port(again.claim);
-        release_port(preferred);
+        drop(again);
+        drop(reservation);
         let released = reserve_port(preferred, &claimed).expect("the released port is available");
         assert_eq!(released.claim, preferred);
-        drop(released.listener);
-        release_port(preferred);
+        drop(released);
     }
 
     #[test]
@@ -1950,6 +1927,23 @@ mod tests {
     }
 
     #[test]
+    fn retry_at_the_last_port_does_not_wrap() {
+        assert!(reserve_retry_port(u16::MAX).is_none());
+    }
+
+    #[test]
+    fn abandoned_handover_releases_the_claim() {
+        // Simulate an error after closing the listener but before spawning.
+        let port = 1; // Outside the runtime allocation range.
+        assert!(CLAIMED_PORTS.lock().unwrap().insert(port));
+        drop(PortReservation {
+            listener: None,
+            claim: port,
+        });
+        assert!(!CLAIMED_PORTS.lock().unwrap().contains(&port));
+    }
+
+    #[test]
     fn cancelled_start_does_not_retain_a_stack() {
         let directory = tempdir().expect("temporary workspace");
         let root = directory
@@ -1957,17 +1951,19 @@ mod tests {
             .canonicalize()
             .expect("canonical workspace");
         let supervisor = RuntimeSupervisor::default();
+        let port = available_port();
         let request = RuntimeStackRequest {
             workspace_id: Uuid::new_v4(),
             stack_id: "cancelled".to_owned(),
             workspace_root: root.clone(),
-            services: vec![helper_service(&root, "api", available_port())],
+            services: vec![helper_service(&root, "api", port)],
         };
         let cancellation = AtomicBool::new(true);
         assert_eq!(
             supervisor.start_stack_cancellable(request, &cancellation),
             Err(RuntimeError::Cancelled)
         );
+        assert!(!CLAIMED_PORTS.lock().unwrap().contains(&port));
         assert!(supervisor.list_stacks().expect("list stacks").is_empty());
     }
 }

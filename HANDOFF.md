@@ -1,16 +1,25 @@
 # Handoff — stabilization branch `fix/wts-stabilization`
 
-- **Date:** 2026-12-28
-- **Status:** The local branch `review/selfhost-evidence` starts at
-  `1dfd86c`. Repeat the self-host tests on a host that permits loopback
-  listeners before merge.
+Updated 29 December 2026. [PR #2](https://github.com/nandanhere/wts-ui/pull/2)
+is open. The branch includes the workspace restore change in `14e4df2`
+and the CI changes through `384d6dc`. The SonarQube job received empty
+values for both `SONAR_TOKEN` and `SONAR_HOST_URL`. Configure the two
+Actions secrets before you repeat the scan.
+
+The runtime now transfers each port reservation to the service that owns
+it. Startup errors and cancellation stop earlier children and release
+unused claims. A collision on port 65535 returns `PortUnavailable`.
+The local test for an abandoned claim failed before the change and
+passed after it. The upper limit test also passed. Run the socket tests
+on a host that permits loopback listeners.
+
 - **Full context:** read `docs/product-direction-assessment.md` alongside this
   handoff. It records the initial findings, the validation evidence, and the
   product feasibility table.
 
 ## What is on the branch
 
-Thirteen commits, in order:
+Initial stabilization commits in order
 
 1. `23f0321` — cherry-pick of `713c82b` from the local Codex clone
    (`~/.codex/.chatgpt-projects/g-p-6aae83d369248191b08941d40b15bad3/wts`,
@@ -242,15 +251,13 @@ passed with a chunk size warning. In the existing Rust test binary,
 denied the loopback bind in 12 runtime tests. The browser tests also
 require a listener, so the two repeat runs remain open.
 
-## Suggested next steps, in order
+## Before merge
 
-1. Run the CI harness and the affected Rust tests. Run
-   `npm --prefix ui run test:e2e:selfhost` twice in succession. Investigate
-   any failure and retain the sanitized evidence.
-2. After approval, push the branch and open a pull request. Verify the PR
-   gate and run WTS on WTS on the branch before merge.
-3. Run the real-workspace WebKit audit against a local `wtsd` (command
-   above).
-4. Start the P0 product work with the assessment as the plan: persist the
-   open tab, filter, and scroll offset per workspace, and restore them in
-   `workspaceFromView`.
+1. Check the Linux and macOS results on the latest PR commit. Confirm
+   that the cancellation and partial startup tests pass. Check the
+   SonarQube result after you configure the secrets.
+2. Run `npm --prefix ui run test:e2e:selfhost` twice in succession.
+   Investigate any failure and retain the sanitized evidence.
+3. Run the real-workspace WebKit audit against a local `wtsd`.
+   Check the restored tab, repository, board filter and scroll position
+   after a restart.

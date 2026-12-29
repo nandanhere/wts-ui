@@ -51,19 +51,15 @@ workspace in about 1.5 seconds instead of 6 to 7 seconds.
 | React behavior suite, two workers | 2007 of 2007 passed with no timeouts. Two workers are now the default in the vitest config and the fast gate. |
 | Rust workspace tests, toolchain 1.95 | All suites pass. |
 | Clippy, all targets, all features, `-D warnings` | Passes after eight pre-existing lint fixes. |
-| Self-hosting suite | The browser flow reaches real workspace creation, agent-report promotion, and check execution. The promoted and discovered `npm test --silent` checks pass. The discovered `cargo test --quiet` check still fails intermittently inside the isolated worktree. See the self-hosting section. |
+| Self-hosting suite | One complete run passed after the runtime and verification fixes. Two consecutive runs remain to be verified. |
 
-The self-hosting flow surfaced one remaining product defect. The runtime
-supervisor reserves the service port, then hands the port to the child
-process through `WTS_PORT` and starts it. Between the supervisor closing its
-reservation and the child binding the port, the kernel can assign the port as
-an ephemeral source port for another loopback connection. The self-hosting
-flow runs a live server, a browser, and parallel npm checks, so loopback
-traffic is heavy and the race is reproducible: the check log ends with
-`StartupExited("api")`, the helper's bind failing. A durable fix hands the
-reservation to the child (descriptor inheritance or a bound-then-handover
-protocol) so the reserved port cannot be lost between owner processes. This
-needs its own focused change in `crates/wts-app/src/runtime.rs`.
+The original bind failure occurred when parallel stacks selected the same
+port during child startup. The runtime now claims the port before it binds
+the listener. It keeps the claim during the handover and retries external
+collisions within the startup deadline. If startup stops early, the
+supervisor stops earlier children and releases pending reservations.
+A retry cannot advance past port 65535. See `HANDOFF.md` for the test
+results and the remaining checks.
 
 The two skipped WebKit tests are the real-workspace scroll audit. They need a
 running `wtsd` against real desktop data. They are skipped, not failing.
@@ -208,7 +204,7 @@ resource management. Feasibility against the current architecture:
 
 | Priority | Feature | Assessment |
 |---|---|---|
-| P0 | Reliable workspace restoration | The pieces exist: `WorkspaceMemoryCache` already caches navigation and scroll positions per client, lanes persist in `localStorage`, and `workspaceFromView` rebuilds the board from the registry. The gap is durability: caches are in-memory only, so a host restart loses them. Persist the per-workspace tab, filter, and scroll state in the workspace record (Rust store) or a bounded local store, and restore it in `workspaceFromView`. Smallest scope that delivers the promise: restore the open tab and scroll offset per workspace. |
+| P0 | Reliable workspace restoration | Implemented in `14e4df2`. The client saves the board filter and bounded workspace navigation and scroll history in local storage. Verify the restore behavior in the desktop app after a restart. |
 | P1 | Run any PR locally | Preflight, materialization, and worktree creation already accept pinned commit OIDs and run transactionally in `wts-git`. A PR URL resolves to a commit OID through the forge adapter. The risk is trust: a PR head is an arbitrary fetch, so the flow must fetch into a sandboxed ref namespace and reuse the existing effect-digest path. Medium effort, fits the trust model. |
 | P1 | Parallel implementation comparison | The board already places multiple workspaces, and the runtime analyzer can verify two candidate plans side by side. The hard part is behavioral comparison. It needs the verification runner to execute the same plan against two workspaces and diff outcomes. This is medium-high effort. Schedule it after P0. |
 | P2 | Contextual agent feedback | The agent feedback drawer already accepts a selection origin (`resolveFeedbackSelectionOrigin`, `uiRegionSelection`). Extending it to arbitrary regions of a running app is incremental. |
