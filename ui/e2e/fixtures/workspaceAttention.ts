@@ -74,7 +74,15 @@ export async function mountAttention(page: Page, origin: string, theme: "light" 
     if (chat) return json(route, conversations.find(item => item.conversationId === chat));
     if (path === "/api/v1/reviews/gitlab" || path === "/api/v1/reviews/github") return json(route, { schemaVersion: 1, state: "fresh", reviews: [], fetchedAtUnixMs: now, detail: "No assigned reviews." });
     if (/\/reviews\/gitlab\/repo_orders\/16\/discussions$/.test(path)) {
-      const value = discussions(); value.discussions = value.discussions.slice(0, 2); value.fetchedAtUnixMs = now;
+      const value = discussions();
+      value.discussions = value.discussions.slice(0, 2);
+      // Sam's reply marks the original question as read. Keep one later
+      // comment here and one unread comment in the test coverage thread.
+      value.discussions[0]!.comments.push({
+        id: 45, authorLogin: "dave", createdAt: "2026-09-18T08:20:00Z",
+        body: "Can you cover a timeout during the first request?",
+      });
+      value.fetchedAtUnixMs = now;
       return json(route, value);
     }
     const match = path.match(/^\/api\/v1\/workspaces\/([^/]+)(.*)$/);
