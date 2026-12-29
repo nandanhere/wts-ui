@@ -72,7 +72,7 @@ for (const width of [1440, 375]) for (const theme of ["light", "dark"] as const)
       await expect(card(3).getByRole("button", { name: /tests\/capture.test.ts Unread comments and replies/ })).toBeVisible();
       fixture.offline(false); fixture.passCheck();
       await stale.getByRole("button", { name: "Retry status", exact: true }).click();
-      await expect(card(3).getByRole("button", { name: "Retry status", exact: true })).toHaveCount(0);
+      await expect(stale).toHaveCount(0);
       await expect(card(2).getByRole("button", { name: "Orders unit tests The check failed.", exact: true })).toHaveCount(0);
       await expect(card(2).getByText("History (1)", { exact: true })).toBeVisible();
       await expect(result(0)).toHaveCount(0);
