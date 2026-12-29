@@ -291,7 +291,7 @@ test("moves a workspace with the keyboard menu", async ({ page }) => {
   const source = ready.locator(
     `[data-workspace-id="${initialOrder[0]}"]`,
   );
-  const move = source.getByRole("button", { name: /^Move Board drag / });
+  const move = source.getByRole("button", { name: /^More actions for Board drag / });
   const requestPromise = nextBoardPlacementRequest(page);
   await move.focus();
   await page.keyboard.press("Enter");
