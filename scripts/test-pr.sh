@@ -33,6 +33,7 @@ run_step \
   "Full-stack fixture validation" \
   cargo run -p wts-app --example fullstack_lab -- --validate-only
 run_step "Full-stack fixture" cargo run -p wts-app --example fullstack_lab
+run_step "Service endpoint bootstrap" cargo test -p wts-app --example simultaneous_workspace_lab
 run_step \
   "Bounded runtime isolation" \
   cargo run -p wts-app --example simultaneous_workspace_lab -- --copies 1

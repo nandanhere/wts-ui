@@ -553,7 +553,6 @@ fn runtime_request(
     instance: &StackInstance,
     preferred_base: u16,
 ) -> LabResult<RuntimeStackRequest> {
-    let bootstrap = bootstrap_script(&instance.manifest)?;
     let mut services = Vec::with_capacity(instance.manifest.processes.len());
     for process in &instance.manifest.processes {
         let port = instance
@@ -567,7 +566,7 @@ fn runtime_request(
         let mut arguments = vec![
             "--input-type=module".to_owned(),
             "--eval".to_owned(),
-            bootstrap.clone(),
+            bootstrap_script(&instance.manifest, process)?,
         ];
         arguments.extend(process.arguments.iter().cloned());
         services.push(RuntimeServiceRequest {
@@ -598,7 +597,7 @@ fn runtime_request(
     })
 }
 
-fn bootstrap_script(manifest: &StackManifest) -> LabResult<String> {
+fn bootstrap_script(manifest: &StackManifest, child: &ProcessDefinition) -> LabResult<String> {
     let mut script = String::from(
         "import { resolve } from 'node:path';\
          import { pathToFileURL } from 'node:url';",
@@ -609,6 +608,11 @@ fn bootstrap_script(manifest: &StackManifest) -> LabResult<String> {
             .iter()
             .find(|process| process.health.port == port.id)
             .ok_or_else(|| failure("port does not map to a process"))?;
+        // A later service can receive a new port on retry. Only require
+        // endpoints that must exist when this child starts.
+        if process.id != child.id && !child.dependencies.contains(&process.id) {
+            continue;
+        }
         let target = serde_json::to_string(&port.environment)?;
         let source = serde_json::to_string(&format!(
             "WTS_SERVICE_{}_PORT",
@@ -979,4 +983,58 @@ fn ensure(condition: bool, message: impl Into<String>) -> LabResult<()> {
 
 fn failure(message: impl Into<String>) -> Box<dyn Error> {
     Box::new(std::io::Error::other(message.into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_starts_before_frontend_and_frontend_requires_backend() -> LabResult<()> {
+        let root = TempDir::new()?;
+        let fixtures = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../examples/service-stacks")
+            .canonicalize()?;
+        let instances = prepare_instances(
+            &fixtures,
+            &root.path().canonicalize()?,
+            1,
+            DEFAULT_PREFERRED_BASE,
+        )?;
+        let instance = instances
+            .iter()
+            .find(|item| item.manifest.id == "frontend-backend")
+            .unwrap();
+        let request = runtime_request(instance, DEFAULT_PREFERRED_BASE)?;
+        let probe = root.path().join("probe.mjs");
+        fs::write(
+            &probe,
+            "console.log([process.env.BACKEND_PORT,process.env.FRONTEND_PORT].join(','));",
+        )?;
+        let run = |id: &str, backend: bool, frontend: bool| {
+            let service = request.services.iter().find(|item| item.id == id).unwrap();
+            let mut command = Command::new(&service.executable);
+            command.args(&service.args[..3]).arg(&probe).env_clear();
+            copy_runtime_environment(&mut command);
+            if backend {
+                command.env("WTS_SERVICE_BACKEND_PORT", "46201");
+            }
+            if frontend {
+                command.env("WTS_SERVICE_FRONTEND_PORT", "46202");
+            }
+            command.output()
+        };
+        let first = run("backend", true, false)?;
+        assert!(
+            first.status.success(),
+            "{}",
+            String::from_utf8_lossy(&first.stderr)
+        );
+        assert_eq!(first.stdout, b"46201,\n");
+        assert!(!run("frontend", false, true)?.status.success());
+        let second = run("frontend", true, true)?;
+        assert!(second.status.success());
+        assert_eq!(second.stdout, b"46201,46202\n");
+        Ok(())
+    }
 }
