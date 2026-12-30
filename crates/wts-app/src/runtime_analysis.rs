@@ -1123,6 +1123,7 @@ fn dockerfile_command(text: &str) -> Option<Vec<String>> {
     (!command.is_empty()).then_some(command)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn server_candidate(
     source: &RuntimeRepositorySource,
     detector: &str,

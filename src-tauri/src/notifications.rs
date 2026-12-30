@@ -6,8 +6,10 @@
 //! click opened Script Editor.
 
 /// The event that the UI receives when the user clicks a notification.
+#[cfg(target_os = "macos")]
 pub const NOTIFICATION_OPEN_EVENT: &str = "wts://notification-open";
 /// The userInfo key that holds the in-app path to open.
+#[cfg(target_os = "macos")]
 pub const NOTIFICATION_PATH_KEY: &str = "wtsPath";
 
 /// Returns the in-app path to open, or None when the value is not a safe WTS path.

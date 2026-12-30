@@ -7,6 +7,11 @@ export default defineConfig({
     environment: "jsdom",
     setupFiles: ["./src/test/setup.ts"],
     css: true,
-    testTimeout: 15_000,
+    // Full-board interactions can exceed 15 seconds on shared CI runners.
+    testTimeout: process.env.CI ? 30_000 : 15_000,
+    // Two workers is the validated default. A full worker pool on this
+    // repository saturates the CPU and pushes jsdom tests past the timeout.
+    maxWorkers: 2,
+    minWorkers: 1,
   },
 });

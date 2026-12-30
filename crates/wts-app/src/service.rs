@@ -702,6 +702,56 @@ impl LocalWtsService {
         launcher: impl ExternalLauncher,
         adapter: ProcessWorkspaceAdapter,
     ) -> Result<Self, LocalWtsError> {
+        Self::open_with_repository_roots_launcher_adapter_and_sessions_root(
+            data_dir,
+            workspace_root_id,
+            workspace_root,
+            repository_roots,
+            launcher,
+            adapter,
+            None,
+        )
+    }
+
+    /// Opens WTS with an explicit Codex sessions root for the agent observer.
+    ///
+    /// `Some(root)` replaces the observer's host Codex sessions directory, so
+    /// session status does not depend on the host's session history. Test
+    /// fixtures use this to keep session polling inside their sandbox.
+    #[doc(hidden)]
+    pub fn open_with_repository_roots_launcher_adapter_and_sessions_root(
+        data_dir: impl AsRef<Path>,
+        workspace_root_id: impl Into<String>,
+        workspace_root: impl AsRef<Path>,
+        repository_roots: impl IntoIterator<Item = PathBuf>,
+        launcher: impl ExternalLauncher,
+        adapter: ProcessWorkspaceAdapter,
+        agent_sessions_root: Option<PathBuf>,
+    ) -> Result<Self, LocalWtsError> {
+        let agent_observer = match agent_sessions_root {
+            Some(root) => CodexSessionObserver::with_sessions_root(root),
+            None => CodexSessionObserver::from_environment(),
+        };
+        Self::open_inner(
+            data_dir,
+            workspace_root_id,
+            workspace_root,
+            repository_roots,
+            launcher,
+            adapter,
+            agent_observer,
+        )
+    }
+
+    fn open_inner(
+        data_dir: impl AsRef<Path>,
+        workspace_root_id: impl Into<String>,
+        workspace_root: impl AsRef<Path>,
+        repository_roots: impl IntoIterator<Item = PathBuf>,
+        launcher: impl ExternalLauncher,
+        adapter: ProcessWorkspaceAdapter,
+        agent_observer: CodexSessionObserver,
+    ) -> Result<Self, LocalWtsError> {
         let data_dir = data_dir.as_ref();
         let gitlab_review_patch_cache = data_dir.join("gitlab-review-patches.json");
         let agent_sessions =
@@ -780,7 +830,7 @@ impl LocalWtsService {
                 browser_test_lock: Mutex::new(()),
                 agent_sessions,
                 agent_session_details: AgentSessionDetailStore::default(),
-                agent_observer: CodexSessionObserver::from_environment(),
+                agent_observer,
                 copilot_observer: CopilotSessionObserver::from_environment(),
                 agent_model_catalog_cache: Mutex::new(None),
                 code_review_traces: crate::review_trace::CodeReviewTraceStore::default(),
@@ -4977,7 +5027,13 @@ impl LocalWtsService {
         let operation = if matches!(&selection, VerificationSelection::BoundCheck { .. }) {
             None
         } else {
-            Some(self.lease_workspace_agent_operation(workspace_id)?)
+            // Verification calls wait for a dying holder: the previous
+            // verification's check grandchildren inherit the lease and can
+            // still be exiting. Agent turns keep the instant busy.
+            Some(self.lease_workspace_agent_operation_with_wait(
+                workspace_id,
+                std::time::Duration::from_secs(10),
+            )?)
         };
         let operation_leases = operation.into_iter().collect::<Vec<_>>();
         let cancellation = Arc::new(AtomicBool::new(false));
@@ -4995,6 +5051,11 @@ impl LocalWtsService {
         if let Ok(mut active) = self.inner.verification_cancellations.lock() {
             active.remove(&workspace_id);
         }
+        // The check children inherit the operation lease; a grandchild of the
+        // last check may still be exiting when this call returns. Keep the
+        // lease until every inherited copy closed, so the next verification
+        // call does not race a dying child for the workspace claim.
+        self.drain_workspace_operation_lease(workspace_id);
         outcome
     }
 
@@ -5855,39 +5916,39 @@ impl LocalWtsService {
         }
 
         let mut backup_path = None;
-        if let Some(backup_root) = backup_folder {
-            if !backup_root.as_os_str().is_empty() {
-                let resolved_backup = resolve_backup_path(backup_root);
-                let workspace_leaf = Path::new(&prepared.public.workspace_display_path)
-                    .file_name()
-                    .and_then(OsStr::to_str)
-                    .unwrap_or("workspace");
-                let timestamp = SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .map(|d| d.as_secs())
-                    .unwrap_or(0);
-                let backup_dest = resolved_backup.join(format!("{}-{}", workspace_leaf, timestamp));
-                if fs::create_dir_all(&backup_dest).is_ok() {
-                    let mut copied_any = false;
-                    for path in prepared
-                        .protected_paths
-                        .iter()
-                        .chain(prepared.unmanaged_paths.iter())
-                    {
-                        if let Some(name) = path.file_name() {
-                            let target = backup_dest.join(name);
-                            if copy_tree_recursive(path, &target).is_ok() {
-                                copied_any = true;
-                            }
+        if let Some(backup_root) = backup_folder
+            && !backup_root.as_os_str().is_empty()
+        {
+            let resolved_backup = resolve_backup_path(backup_root);
+            let workspace_leaf = Path::new(&prepared.public.workspace_display_path)
+                .file_name()
+                .and_then(OsStr::to_str)
+                .unwrap_or("workspace");
+            let timestamp = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let backup_dest = resolved_backup.join(format!("{}-{}", workspace_leaf, timestamp));
+            if fs::create_dir_all(&backup_dest).is_ok() {
+                let mut copied_any = false;
+                for path in prepared
+                    .protected_paths
+                    .iter()
+                    .chain(prepared.unmanaged_paths.iter())
+                {
+                    if let Some(name) = path.file_name() {
+                        let target = backup_dest.join(name);
+                        if copy_tree_recursive(path, &target).is_ok() {
+                            copied_any = true;
                         }
                     }
-                    if copied_any {
-                        if let Ok(display) = display_path(&backup_dest) {
-                            backup_path = Some(display);
-                        }
-                    } else {
-                        let _ = fs::remove_dir(&backup_dest);
+                }
+                if copied_any {
+                    if let Ok(display) = display_path(&backup_dest) {
+                        backup_path = Some(display);
                     }
+                } else {
+                    let _ = fs::remove_dir(&backup_dest);
                 }
             }
         }
@@ -8327,7 +8388,10 @@ fn default_verification_checks(
                 working_directory: worktree.target_display_path.clone(),
                 executable: "cargo".to_owned(),
                 args: vec!["test".to_owned(), "--quiet".to_owned()],
-                timeout_ms: 10 * 60 * 1_000,
+                // A cold workspace build on a four-core hosted runner takes
+                // longer than ten minutes; the timeout bounds runaway checks,
+                // not legitimate first builds.
+                timeout_ms: 25 * 60 * 1_000,
                 output_limit_bytes: 1024 * 1024,
                 required: true,
                 environment_names: vec!["CI".to_owned()],
@@ -9925,7 +9989,7 @@ fn blocker_for_git(error: GitError) -> PreflightBlocker {
         ),
         GitError::BranchConflict => (
             PreflightBlockerCode::BranchConflict,
-            "The workspace branch already exists locally. It will not be overwritten or deleted. create a revised plan to use a new branch.",
+            "The workspace branch already exists locally. It will not be overwritten or deleted. Create a revised plan to use a new branch.",
         ),
         GitError::TargetPathConflict => (
             PreflightBlockerCode::TargetConflict,
@@ -10499,10 +10563,10 @@ fn remove_empty_workspace_root(path: &Path) -> Result<(), LocalWtsError> {
 }
 
 fn resolve_backup_path(input: &Path) -> PathBuf {
-    if let Ok(stripped) = input.strip_prefix("~") {
-        if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-            return home.join(stripped);
-        }
+    if let Ok(stripped) = input.strip_prefix("~")
+        && let Some(home) = std::env::var_os("HOME").map(PathBuf::from)
+    {
+        return home.join(stripped);
     }
     input.to_path_buf()
 }
@@ -10538,14 +10602,13 @@ fn remove_workspace_root_contents(workspace_root: &Path) -> Result<(), LocalWtsE
         Err(_) => return Ok(()),
     };
     for entry in entries {
-        if let Ok(entry) = entry {
-            let path = entry.path();
-            if let Ok(metadata) = path.symlink_metadata() {
-                if metadata.file_type().is_symlink() || metadata.is_file() {
-                    let _ = fs::remove_file(&path);
-                } else if metadata.is_dir() {
-                    let _ = fs::remove_dir_all(&path);
-                }
+        let Ok(entry) = entry else { continue };
+        let path = entry.path();
+        if let Ok(metadata) = path.symlink_metadata() {
+            if metadata.file_type().is_symlink() || metadata.is_file() {
+                let _ = fs::remove_file(&path);
+            } else if metadata.is_dir() {
+                let _ = fs::remove_dir_all(&path);
             }
         }
     }

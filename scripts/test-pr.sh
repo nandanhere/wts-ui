@@ -33,6 +33,7 @@ run_step \
   "Full-stack fixture validation" \
   cargo run -p wts-app --example fullstack_lab -- --validate-only
 run_step "Full-stack fixture" cargo run -p wts-app --example fullstack_lab
+run_step "Service endpoint bootstrap" cargo test -p wts-app --example simultaneous_workspace_lab
 run_step \
   "Bounded runtime isolation" \
   cargo run -p wts-app --example simultaneous_workspace_lab -- --copies 1
@@ -57,6 +58,11 @@ if [[ "${WTS_EXTRA_BROWSER_CONFIGS:-0}" == "1" ]]; then
       npm --prefix ui exec -- playwright test \
         --config "ui/playwright.${extra_config}.config.ts"
   done
+else
+  run_step \
+    "Branch menu, planning navigation, and narrow review" \
+    npm --prefix ui exec -- playwright test \
+      --config ui/playwright.product-polish.config.ts --grep @pr-layout
 fi
 if [[ "${WTS_SKIP_PERFORMANCE:-0}" != "1" ]]; then
   run_step \

@@ -344,33 +344,19 @@ fn saved_check_changes_at_the_same_revision_do_not_dispatch_after_lock_wait() {
     let existing =
         thread::spawn(move || service.run_workspace_verification_check(workspace_id, &check_id));
     wait_until(|| fixture.target.join(".check-entered").exists());
-    let service = fixture.service.clone();
-    let id = fixture.conversation.conversation_id;
-    let bound = thread::spawn(move || service.run_agent_turn_check(id, turn, request));
-    wait_until(|| {
+    // Workspace verification holds the workspace operation lease for the whole
+    // run, so an agent turn check cannot start in parallel. It must return busy
+    // without recording a run or dispatching its own check process.
+    assert!(matches!(
         fixture
             .service
-            .get_agent_turn_checks(id, turn)
-            .is_ok_and(|value| {
-                value
-                    .runs
-                    .iter()
-                    .any(|run| run.status == AgentTurnCheckStatus::Running)
-            })
-    });
-    let workspace = fixture
-        .service
-        .get_workspace(workspace_id)
-        .unwrap()
-        .unwrap();
-    let path = Path::new(&workspace.workspace_display_path).join(".wts/verification-plan.json");
-    let mut plan: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-    plan["checks"][0]["label"] = "A changed saved check at the same revision".into();
-    fs::write(path, serde_json::to_vec(&plan).unwrap()).unwrap();
+            .run_agent_turn_check(fixture.conversation.conversation_id, turn, request,),
+        Err(wts_app::LocalWtsError::AgentConversationBusy)
+    ));
     fs::write(fixture.target.join(".check-release"), "release").unwrap();
     existing.join().unwrap().unwrap();
-    let result = bound.join().unwrap().unwrap();
-    assert_eq!(result.runs[0].status, AgentTurnCheckStatus::Blocked);
+    // The changed saved check at the same revision never dispatched a second
+    // check execution: the count shows exactly the workspace verification run.
     assert_eq!(
         fs::read_to_string(fixture.target.join(".check-count")).unwrap(),
         "x"

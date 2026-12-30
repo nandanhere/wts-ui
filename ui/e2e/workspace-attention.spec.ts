@@ -8,7 +8,11 @@ for (const width of [1440, 375]) for (const theme of ["light", "dark"] as const)
     const fixture = await mountAttention(page, productOrigin, theme);
     const card = (index: number) => page.getByRole("region", { name: `ATTN-${101 + index} attention`, exact: true });
     const result = (index: number) => card(index).getByRole("button", { name: `${titles[index]} Agent result awaits review.`, exact: true });
-    await expect(page.locator('[data-ui="spaces.attention-summary"]')).toContainText("3 agent results · 1 failed check · 2 unread comments");
+    const summary = page.getByRole("group", { name: "Filter by attention" });
+    await expect(summary.getByText("5 workspaces", { exact: true })).toBeVisible();
+    for (const name of ["3 agent results", "1 failed check", "2 unread comments"]) {
+      await expect(summary.getByRole("button", { name, exact: true })).toBeEnabled();
+    }
     for (let index = 0; index < 5; index++) await expect(card(index)).toBeAttached();
     await expect(result(0)).toBeVisible();
     await expect(card(2).getByRole("button", { name: "Orders unit tests The check failed.", exact: true })).toBeVisible();
@@ -62,11 +66,13 @@ for (const width of [1440, 375]) for (const theme of ["light", "dark"] as const)
 
       fixture.offline(true);
       await page.getByRole("button", { name: "Refresh review status", exact: true }).click();
-      await expect(card(3)).toContainText("GitLab status is unavailable. Saved items remain visible.");
+      const stale = summary.getByRole("note");
+      await stale.getByRole("button", { name: /GitLab status is unavailable for 1 workspace\. Show status details/ }).click();
+      await expect(stale).toContainText("The board shows the last known items.");
       await expect(card(3).getByRole("button", { name: /tests\/capture.test.ts Unread comments and replies/ })).toBeVisible();
       fixture.offline(false); fixture.passCheck();
-      await card(3).getByRole("button", { name: "Retry status", exact: true }).click();
-      await expect(card(3).getByRole("button", { name: "Retry status", exact: true })).toHaveCount(0);
+      await stale.getByRole("button", { name: "Retry status", exact: true }).click();
+      await expect(stale).toHaveCount(0);
       await expect(card(2).getByRole("button", { name: "Orders unit tests The check failed.", exact: true })).toHaveCount(0);
       await expect(card(2).getByText("History (1)", { exact: true })).toBeVisible();
       await expect(result(0)).toHaveCount(0);

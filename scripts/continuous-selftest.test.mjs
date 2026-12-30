@@ -18,6 +18,10 @@ const desktopContractArguments = [
   "scripts/stage-macos-update.test.mjs",
 ];
 
+const layoutGateArguments = [
+  "--prefix", "ui", "exec", "--", "playwright", "test",
+  "--config", "ui/playwright.product-polish.config.ts", "--grep", "@pr-layout",
+];
 const browserGateArguments = [
   "--prefix", "ui", "exec", "--", "playwright", "test",
   "critical-path.spec.ts",
@@ -132,6 +136,7 @@ test("GitLab Linux installs isolated tools and runs the complete browser gate", 
   assert.ok(result.commands.some(({ command, args }) => command === "curl" && args.at(-1).endsWith("node-v22.13.1-linux-x64.tar.gz")));
   assertRustInstallerDownloads(result, "x86_64-unknown-linux-gnu");
   assert.ok(result.commands.some(({ command, args }) => command === "apt-get" && args.includes("libwebkit2gtk-4.1-dev")));
+  assert.ok(result.commands.some(({ command, args }) => command === "npm" && args.join(" ") === "ci --include=dev"));
   assert.ok(result.commands.some(({ command, args }) => command === "npm" && args.includes("--with-deps")));
   assert.ok(result.commands.some(({ command, args }) => command === "npm" && JSON.stringify(args) === JSON.stringify(browserGateArguments)));
   for (const invocation of result.commands.filter(({ command }) => command === "cargo")) {
@@ -338,7 +343,8 @@ test("the PR gate executes attention and performance browser checks after direct
 });
 
 for (const [name, args, nextCommand, nextArgs] of [
-  ["attention browser", attentionBrowserGateArguments, "npm", performanceBrowserGateArguments],
+  ["attention browser", attentionBrowserGateArguments, "npm", layoutGateArguments],
+  ["layout browser", layoutGateArguments, "npm", performanceBrowserGateArguments],
   ["performance browser", performanceBrowserGateArguments, "cargo", renderedPreviewGateArguments],
 ]) {
   test(`a failed ${name} check stops the PR gate before later checks`, async (t) => {
@@ -511,6 +517,72 @@ test("nightly self-host workflow is scheduled, manual, and release-capable", asy
   assert.match(selfHost, /ui\/playwright-report/);
 });
 
+test("self-host evidence exports only known diagnostics from check and runtime logs", async () => {
+  const fixtureRoot = await mkdtemp(join(tmpdir(), "wts-selftest-logredact-"));
+  const fakeBin = join(fixtureRoot, "bin");
+  const evidenceRoot = join(fixtureRoot, "evidence");
+  const disposableRoot = join(fixtureRoot, "wts-selfhost-e2e.logredact");
+  const fakeNpx = join(fakeBin, "npx");
+  await mkdir(fakeBin, { recursive: true });
+  await writeFile(
+    fakeNpx,
+    `#!/usr/bin/env bash
+set -euo pipefail
+runtime_root="${disposableRoot}"
+mkdir -p "$runtime_root/workspaces/wts/.wts/logs"
+mkdir -p "$runtime_root/workspaces/wts/.wts/runtime-logs"
+printf '%s\\n' 'INFO password=synthetic-test-only' 'Address already in use' > "$runtime_root/workspaces/wts/.wts/runtime-logs/synthetic-test-only.stderr.log"
+printf '%s\\n' "$runtime_root" > "$WTS_SELFHOST_E2E_RUNTIME_MARKER"
+printf '%s\\n' '{"schemaVersion":1,"workspaceId":"ws-logredact","workspacePath":"${disposableRoot}/workspaces/wts"}' > "$runtime_root/workspaces/wts/.wts/verification-result.json"
+printf '%s\\n' 'Authorization: Bearer synthetic-test-only' 'API_KEY=synthetic-test-only' 'Set-Cookie: session=synthetic-test-only' 'INFO API_KEY=synthetic-test-only' '{"password":"synthetic-test-only"}' 'Compilation failed in crates/example.rs' 'The system library gdk-3.0 required by synthetic-test-only was not found' 'No space left on device' > "$runtime_root/workspaces/wts/.wts/logs/repo-1-cargo-test.log"
+exit 7
+`,
+    { mode: 0o755 },
+  );
+
+  const result = spawnSync("bash", ["scripts/run-selfhost-e2e.sh"], {
+    cwd: projectRoot,
+    encoding: "utf8",
+    env: {
+      ...process.env,
+      PATH: `${fakeBin}:${process.env.PATH}`,
+      TMPDIR: fixtureRoot,
+      WTS_SELFHOST_E2E_EVIDENCE_DIR: evidenceRoot,
+    },
+  });
+  assert.equal(result.status, 7, result.stderr);
+
+  const runs = await readdir(evidenceRoot);
+  assert.equal(runs.length, 1);
+  const bundleRoot = join(evidenceRoot, runs[0]);
+  const bundleFiles = await readdir(bundleRoot);
+  const logName = bundleFiles.find((name) => name.endsWith("repo-1-cargo-test.log"));
+  assert.ok(logName, `the bundle keeps the failed check log: ${bundleFiles}`);
+
+  // Read every output file, including the manifest.
+  const outputs = [];
+  for (const name of bundleFiles) {
+    outputs.push(await readFile(join(bundleRoot, name), "utf8"));
+  }
+  const captured = outputs.join("\n");
+  assert.doesNotMatch(captured, /synthetic-test-only/);
+  assert.doesNotMatch(captured, /example\.rs/);
+  assert.match(captured, /Missing GTK or WebKit development package/);
+  assert.match(captured, /Disk full/);
+  assert.match(await readFile(join(bundleRoot, logName), "utf8"), /Compilation failed/);
+  const runtimeLog = bundleFiles.find(name => name.endsWith("runtime.stderr.log"));
+  assert.ok(runtimeLog);
+  assert.match(await readFile(join(bundleRoot, runtimeLog), "utf8"), /Address already in use/);
+  assert.match(captured, /verification-result\.json/);
+
+  const manifest = JSON.parse(
+    await readFile(join(bundleRoot, "manifest.json"), "utf8"),
+  );
+  assert.equal(manifest.redacted, true);
+  const logEntry = manifest.files.find((file) => file.file === logName);
+  assert.ok(logEntry, "the manifest records the log file");
+});
+
 test("failed self-host runs redact evidence and remove their isolated runtime", async () => {
   const fixtureRoot = await mkdtemp(join(tmpdir(), "wts-selftest-contract-"));
   const fakeBin = join(fixtureRoot, "bin");
@@ -571,4 +643,52 @@ exit 7
   assert.equal(manifest.bounded, true);
   assert.equal(manifest.redacted, true);
   assert.equal(manifest.files.length, 1);
+});
+
+test("each nightly suite can run after an earlier test failure and keeps separate evidence", async () => {
+  const workflow = await readProjectFile(".github/workflows/wts-on-wts.yml");
+  const steps = workflow.split(/^      - name: /m);
+  assert.match(steps.find(step => step.startsWith("Build the production UI")), /id: build/);
+  for (const suite of ["product-polish", "motion", "result-webkit", "selfhost"]) {
+    const command = suite === "selfhost" ? "bash scripts/run-selfhost-e2e.sh" : `ui/playwright.${suite}.config.ts`;
+    const step = steps.find(step => step.includes(command));
+    assert.ok(step, command);
+    assert.ok(step.includes("if: ${{ !cancelled() && steps.build.outcome == 'success' }}"), suite);
+    assert.doesNotMatch(step, /continue-on-error/);
+    if (suite !== "selfhost") assert.ok(step.includes(`--output artifacts/browser/${suite}`));
+  }
+  assert.match(steps.find(step => step.startsWith("Upload self-host")), /artifacts\/browser/);
+});
+
+test("SonarQube skips only an unconfigured scan and never prints credentials", async t => {
+  const workflow = await readProjectFile(".github/workflows/sonarqube.yml");
+  const script = workflow.split("<<'NODE'\n")[1].split("\n          NODE")[0];
+  const directory = await mkdtemp(join(tmpdir(), "wts-sonar-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  for (const [token, host, status, enabled] of [
+    ["", "", 0, false],
+    ["", "https://example.org", 1, false],
+    ["test-token", "", 1, false],
+    [" ", " ", 1, false],
+    ["test-token", "host", 1, false],
+    ["test-token", "ftp://example.org", 1, false],
+    ["test-token", "https://user:pwd@example.org", 1, false],
+    ["test-token", "https://example.org", 0, true],
+    ["test-token", "http://example.org:9000", 0, true],
+  ]) {
+    await writeFile(output, "");
+    const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
+      encoding: "utf8", env: { SONAR_TOKEN: token, SONAR_HOST_URL: host, GITHUB_OUTPUT: output },
+    });
+    assert.equal(result.status, status, result.stderr);
+    assert.equal(await readFile(output, "utf8"), enabled ? "enabled=true\n" : "");
+    assert.doesNotMatch(result.stderr + result.stdout, /test-token|user:pwd/);
+    if (!token && !host) assert.match(result.stdout, /::notice::.*skipped/i);
+  }
+  assert.match(workflow, /Validate SonarQube configuration\s+id: config/);
+  for (const name of ["Check out WTS", "SonarQube scan"]) {
+    const step = workflow.split("- name: " + name)[1].split("- name:")[0];
+    assert.ok(step.includes("if: steps.config.outputs.enabled == 'true'"));
+  }
 });

@@ -17,7 +17,8 @@ case "$mode:$(uname -s):$(uname -m)" in
 esac
 
 mkdir -p "$project_root/artifacts/ci"
-exec > >(tee "$project_root/artifacts/ci/$mode.log") 2>&1
+# Wait for tee to flush the artifact and propagate failures from either process.
+(
 
 if [[ "$mode" == "linux" ]]; then
   apt-get update
@@ -111,9 +112,11 @@ case "$(rustc --version)" in
 esac
 
 npm ci --prefix ui
+npm ci --include=dev
 if [[ "$mode" == "linux" ]]; then
   npm --prefix ui exec -- playwright install --with-deps chromium
   bash scripts/test-pr.sh
 else
   bash scripts/test-macos.sh
 fi
+) 2>&1 | tee "$project_root/artifacts/ci/$mode.log"

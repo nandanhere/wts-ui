@@ -2852,5 +2852,5 @@ describe("personal local workspace registry", () => {
         /Codex opened in Terminal\. It can read WTS\.md from the workspace root/i,
       ),
     ).toBeVisible();
-  }, 10_000);
+  });
 });

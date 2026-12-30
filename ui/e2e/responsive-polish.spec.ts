@@ -42,7 +42,18 @@ test("keeps workspace controls usable and chrome contained at responsive widths"
     expect(spacesButtonBox!.height).toBeGreaterThanOrEqual(28);
     expect(spacesButtonBox!.height).toBeLessThanOrEqual(36);
     expect(myTimeButtonBox!.height).toBeGreaterThanOrEqual(32);
-    expect(myTimeButtonBox!.height).toBeLessThanOrEqual(44);
+    // Desktop navigation fills the header above its one-pixel border.
+    // Compact navigation occupies the second 40px row.
+    if (viewport.width > 720) {
+      expect(headerBox!.height).toBe(52);
+      expect(myTimeButtonBox!.height).toBe(headerBox!.height - 1);
+    } else {
+      expect(myTimeButtonBox!.height).toBeLessThanOrEqual(40);
+    }
+    expect(myTimeButtonBox!.y).toBeGreaterThanOrEqual(headerBox!.y);
+    expect(myTimeButtonBox!.y + myTimeButtonBox!.height).toBeLessThanOrEqual(
+      headerBox!.y + headerBox!.height,
+    );
     expect(searchBox!.height).toBeGreaterThanOrEqual(28);
     expect(searchBox!.height).toBeLessThanOrEqual(44);
     expect(spacesButtonBox!.y).toBeGreaterThanOrEqual(headerBox!.y);
@@ -117,8 +128,8 @@ test("keeps compact workflow controls and primary actions visually distinct", as
     })
     .check({ force: true });
   await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-  await expect(verify).toHaveCSS("color", "rgb(7, 26, 46)");
-  await expect(verify).toHaveCSS("background-color", "rgb(105, 173, 255)");
+  await expect(verify).toHaveCSS("color", "rgb(5, 16, 33)");
+  await expect(verify).toHaveCSS("background-color", "rgb(91, 156, 248)");
 
   await settings
     .getByRole("radio", {

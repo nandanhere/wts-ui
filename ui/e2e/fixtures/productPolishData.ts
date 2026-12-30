@@ -232,13 +232,19 @@ export function comparison(workspaceId: string, repositoryId: string): Workspace
       commits: [], discussions: [], patch: publishedPatch, patchTruncated: false, fromCache: false, fetchedAtUnixMs: now },
     latestWork: { ...local, patch: publishedPatch }, sinceMr: { ...local, baseCommitOid: oid("b"), patch: patch("src/capture.ts", "  const receipt = captureOnce(request.id, request);", "  const receipt = await captureOnce(request.id, request);") } };
 }
-export function discussions(repositoryId = "repo_orders"): GitlabDiscussions {
+export function discussions(repositoryId = "repo_orders", longConversationPath?: string): GitlabDiscussions {
   return { schemaVersion: 1, repositoryId, iid: 16, scopeId: "f".repeat(64), viewerLogin: "sam", fetchedAtUnixMs: now, fromCache: false, truncated: false,
     discussions: [
-      { id: "retry-condition", resolvable: true, resolved: false, automated: false, filePath: "src/capture.ts", side: "additions", line: 2,
+      { id: "retry-condition", resolvable: true, resolved: false, automated: false, filePath: longConversationPath ?? "src/capture.ts", side: "additions", line: 2,
         position: { baseCommitOid: oid("a"), startCommitOid: oid("a"), headCommitOid: oid("b") }, comments: [
           { id: 41, body: "Can two requests with the same key race here? Please preserve the original receipt when a retry arrives.", authorLogin: "dave", createdAt: "2026-09-18T08:00:00Z" },
-          { id: 42, body: "I added a deterministic concurrent retry case. The second request now waits for the first result.", authorLogin: "sam", createdAt: "2026-09-18T08:10:00Z" }] },
+          { id: 42, body: "I added a deterministic concurrent retry case. The second request now waits for the first result.", authorLogin: "sam", createdAt: "2026-09-18T08:10:00Z" },
+          // Only comments after Sam's reply count as unread in this thread.
+          ...(longConversationPath ? [
+            { id: 45, body: "What happens if the first request times out?", authorLogin: "dave", createdAt: "2026-09-18T08:20:00Z" },
+            { id: 46, body: "Please add a timeout case.", authorLogin: "dave", createdAt: "2026-09-18T08:21:00Z" },
+          ] : []),
+        ] },
       { id: "test-coverage", resolvable: true, resolved: true, automated: false, filePath: "tests/capture.test.ts", side: "additions", line: 2,
         comments: [{ id: 43, body: "The duplicate-capture regression is covered. Thank you.", authorLogin: "noah", createdAt: "2026-09-18T08:15:00Z" }] },
       { id: "automation-summary", resolvable: false, resolved: false, automated: true,

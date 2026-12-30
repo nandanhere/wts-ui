@@ -1016,15 +1016,20 @@ impl Fixture {
         let api = create_repository(&repository_root, "orders-api");
         let web = create_repository(&repository_root, "orders-web");
         let launcher = RecordingLauncher::default();
-        let service = LocalWtsService::open_with_repository_roots_launcher_and_adapter(
-            &data_dir,
-            "test",
-            &workspace_root,
-            [repository_root.clone()],
-            launcher.clone(),
-            adapter,
-        )
-        .expect("local service");
+        let service =
+            LocalWtsService::open_with_repository_roots_launcher_adapter_and_sessions_root(
+                &data_dir,
+                "test",
+                &workspace_root,
+                [repository_root.clone()],
+                launcher.clone(),
+                adapter,
+                // Session observation reads the host Codex sessions; point it
+                // inside the fixture so status polling stays deterministic on
+                // hosts with large Codex session histories.
+                Some(directory.path().join("codex-sessions")),
+            )
+            .expect("local service");
         let workspace_root = workspace_root
             .canonicalize()
             .expect("canonical workspace root");
@@ -1068,12 +1073,14 @@ impl Fixture {
     }
 
     fn reopen(&self, launcher: RecordingLauncher) -> LocalWtsService {
-        LocalWtsService::open_with_launcher(
+        LocalWtsService::open_with_repository_roots_launcher_adapter_and_sessions_root(
             &self.data_dir,
             "test",
             &self.workspace_root,
-            &self.repository_root,
+            [self.repository_root.clone()],
             launcher,
+            ProcessWorkspaceAdapter::default(),
+            Some(self.data_dir.join("codex-sessions")),
         )
         .expect("reopened local service")
     }
@@ -2875,8 +2882,12 @@ fn preflight_branch_conflict_exposes_a_non_destructive_recovery() {
 
     assert!(!blocked.ready);
     assert!(has_branch(&fixture.api, &ready.branch_name));
-    assert!(blocker.message.contains("will not overwrite or delete it"));
-    assert!(blocker.message.contains("create a revised plan"));
+    assert!(
+        blocker
+            .message
+            .contains("will not be overwritten or deleted")
+    );
+    assert!(blocker.message.contains("Create a revised plan"));
 }
 
 #[test]
@@ -3855,7 +3866,25 @@ fn adds_a_repository_to_the_current_workspace_without_changing_existing_work() {
 
 #[test]
 fn records_and_validates_an_existing_workspace_graph() {
-    let fixture = Fixture::new();
+    use std::os::unix::fs::PermissionsExt;
+
+    // A no-op graphify keeps the graph the test wrote in place; the index flow
+    // records evidence from that file without needing the real CLI.
+    let executable_fixture = tempfile::tempdir().expect("graph executable fixture");
+    let graphify = executable_fixture.path().join("fake-graphify");
+    fs::write(
+        &graphify,
+        "#!/bin/sh\nmkdir -p \"$2/graphify-out\"\n[ -f \"$2/graphify-out/graph.json\" ] || printf '%s' '{\"nodes\":[],\"edges\":[]}' > \"$2/graphify-out/graph.json\"\n",
+    )
+    .expect("fake graphify");
+    let mut permissions = fs::metadata(&graphify)
+        .expect("graphify metadata")
+        .permissions();
+    permissions.set_mode(0o700);
+    fs::set_permissions(&graphify, permissions).expect("graphify permissions");
+    let fixture = Fixture::with_agent_adapter(
+        ProcessWorkspaceAdapter::default().with_graphify_executable(graphify),
+    );
     let workspace_id = fixture.create_plan(&["orders-api"]);
     let preflight = fixture
         .service
@@ -5379,17 +5408,31 @@ fn manual_removal_blocks_file_changes_ignored_files_and_unknown_root_entries() {
             .iter()
             .any(|blocker| blocker.code == RemovalBlockerCode::UnexpectedPath)
     );
+    // Without the destructive assertion the removal stays blocked and every
+    // file survives.
     assert!(matches!(
         fixture.service.remove_workspace(
             workspace_id,
             &preflight.effect_digest,
             &Uuid::new_v4().to_string(),
-            true,
+            false,
         ),
         Err(LocalWtsError::RemovalBlocked { .. })
     ));
     assert!(target.is_dir());
     assert!(workspace_path.join("manual-note.txt").is_file());
+    // Asserting destructive removal deletes protected and unmanaged paths; the
+    // removal itself completes and removes the workspace root.
+    fixture
+        .service
+        .remove_workspace(
+            workspace_id,
+            &preflight.effect_digest,
+            &Uuid::new_v4().to_string(),
+            true,
+        )
+        .expect("asserted destructive removal completes");
+    assert!(!workspace_path.exists());
 }
 
 #[test]

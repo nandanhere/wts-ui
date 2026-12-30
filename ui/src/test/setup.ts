@@ -4,6 +4,9 @@ import { cleanup } from "@testing-library/react";
 
 afterEach(() => {
   cleanup();
+  for (const key of Object.keys(localStorage)) {
+    if (key.startsWith("wts.return.v1.")) localStorage.removeItem(key);
+  }
 });
 
 Object.defineProperty(window, "matchMedia", {

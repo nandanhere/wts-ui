@@ -101,7 +101,16 @@
 .badge[data-tone="amber"] { --badge-tone: var(--wts-amber); --badge-soft: var(--wts-amber-soft); --badge-line: var(--wts-amber-line); }
 .badge[data-tone="blue"] { --badge-tone: var(--wts-blue); --badge-soft: var(--wts-blue-soft); }
 
-.card { display: grid; gap: 10px; color: var(--wts-ink); font-size: 12.5px; }
+.card {
+  /* Keep the controls above the workspace card's full-size open/drag button. */
+  position: relative;
+  z-index: 2;
+  cursor: default;
+  display: grid;
+  gap: 10px;
+  color: var(--wts-ink);
+  font-size: 12.5px;
+}
 .group { border: 1px solid var(--wts-line); border-radius: 8px; background: var(--wts-surface); overflow: hidden; }
 .group > summary {
   display: flex;

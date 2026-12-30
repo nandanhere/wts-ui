@@ -445,7 +445,7 @@ fn an_orphaned_provider_keeps_the_workspace_lease_until_exit_then_the_saved_queu
             .unwrap(),
     );
     let ready = directory.path().join("host-ready.json");
-    wait_until(
+    wait_until_deadline(
         || {
             if let Some(status) = host.0.try_wait().unwrap() {
                 panic!(
@@ -456,6 +456,7 @@ fn an_orphaned_provider_keeps_the_workspace_lease_until_exit_then_the_saved_queu
             ready.exists()
         },
         "the fixture host accepts both tasks",
+        Duration::from_secs(45),
     );
     let details: Value = serde_json::from_slice(&fs::read(ready).unwrap()).unwrap();
     let state = PathBuf::from(details["state"].as_str().unwrap());
@@ -779,7 +780,9 @@ rmdir "$state/journal-lock"
 attempt=0
 while [ ! -f "$state/release.$count" ] && [ ! -f "$state/release-all" ]; do
   attempt=$((attempt + 1))
-  if [ "$attempt" -gt 3000 ]; then exit 91; fi
+  # The watchdog must outlast a fully loaded test run, but a bounded cap
+  # keeps a stuck fake from hanging the whole check.
+  if [ "$attempt" -gt 12000 ]; then exit 91; fi
   sleep 0.01
 done
 if [ -f "$state/fail.$count" ]; then cat "$state/response.$count" >&2; exit 1; fi
@@ -1013,8 +1016,12 @@ impl Drop for QueueFixture {
     }
 }
 
-fn wait_until(mut condition: impl FnMut() -> bool, label: &str) {
-    let deadline = Instant::now() + Duration::from_secs(15);
+fn wait_until(condition: impl FnMut() -> bool, label: &str) {
+    wait_until_deadline(condition, label, Duration::from_secs(15));
+}
+
+fn wait_until_deadline(mut condition: impl FnMut() -> bool, label: &str, budget: Duration) {
+    let deadline = Instant::now() + budget;
     while !condition() {
         assert!(Instant::now() < deadline, "{label}");
         thread::sleep(Duration::from_millis(10));

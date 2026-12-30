@@ -2,7 +2,9 @@ mod notifications;
 mod ui_capture;
 mod work_item_preview;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeSet, env, path::PathBuf, process::Command};
+#[cfg(target_os = "macos")]
+use std::process::Command;
+use std::{collections::BTreeSet, env, path::PathBuf};
 use tauri::Manager;
 #[cfg(debug_assertions)]
 use tracing::info;
@@ -245,10 +247,12 @@ fn normalized_notification_text(
     Ok(normalized)
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn apple_script_string(value: &str) -> String {
     format!("\"{}\"", value.replace('\\', "\\\\").replace('\"', "\\\""))
 }
 
+#[cfg(any(target_os = "macos", test))]
 fn desktop_notification_script(title: &str, body: &str) -> String {
     format!(
         "display notification {} with title {}",
@@ -4374,7 +4378,7 @@ mod tests {
         let config: serde_json::Value = serde_json::from_str(config).expect("Tauri config JSON");
         let updater = &config["plugins"]["updater"];
         assert_eq!(updater["endpoints"], serde_json::json!([]));
-        assert_eq!(updater["dangerousInsecureTransportProtocol"], true);
+        assert_eq!(updater["dangerousInsecureTransportProtocol"], false);
     }
 
     #[cfg(debug_assertions)]

@@ -19,43 +19,76 @@ jobs:
   self-host:
     name: Create and verify a WTS workspace with WTS
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    # Setup and build about six minutes, three browser suites about seven,
+    # verification with a 25-minute cold-build budget, and artifact upload.
+    timeout-minutes: 60
 
     steps:
       - name: Check out WTS
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Use Node 22
-        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 22.13.1
           cache: npm
-          cache-dependency-path: ui/package-lock.json
+          cache-dependency-path: |
+            package-lock.json
+            ui/package-lock.json
 
       - name: Use Rust 1.95
-        uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # v1 (was @master)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master snapshot
         with:
           toolchain: 1.95.0
 
       - name: Cache Rust builds
-        uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install Tauri Linux prerequisites
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+          pkg-config --exists --print-errors webkit2gtk-4.1 gtk+-3.0
 
       - name: Install UI dependencies
         run: npm ci --prefix ui
+
+      - name: Install root dependencies for the browser driver
+        run: npm ci --include=dev
+
+      - name: Check the browser driver on a clean runner
+        run: node --input-type=module -e "await import('./scripts/wts-browser-driver.mjs')"
 
       - name: Install Chromium and system dependencies
         run: npm --prefix ui exec -- playwright install --with-deps chromium webkit
 
       - name: Build the production UI
+        id: build
         run: npm --prefix ui run build
 
-      - name: Run additional browser flows
-        run: |
-          for config in product-polish motion result-webkit; do
-            npm --prefix ui exec -- playwright test --config "ui/playwright.${config}.config.ts"
-          done
+      - name: Run product-polish browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.product-polish.config.ts --output artifacts/browser/product-polish
+
+      - name: Run motion browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.motion.config.ts --output artifacts/browser/motion
+
+      - name: Run result-webkit browser tests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: npm --prefix ui exec -- playwright test --config ui/playwright.result-webkit.config.ts --output artifacts/browser/result-webkit
 
       - name: Run WTS on WTS
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         env:
           CI: "true"
           WTS_SELFHOST_E2E_EVIDENCE_DIR: ${{ github.workspace }}/artifacts/selfhost-evidence
@@ -63,12 +96,13 @@ jobs:
 
       - name: Upload self-host failure diagnostics
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: wts-on-wts-failure-${{ github.run_attempt }}
           path: |
             ui/playwright-report
             ui/test-results
+            artifacts/browser
             artifacts/selfhost-evidence
           if-no-files-found: warn
           retention-days: 14

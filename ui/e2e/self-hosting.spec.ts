@@ -3,7 +3,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
-  test.setTimeout(15 * 60_000);
+  test.setTimeout(45 * 60_000);
 
   const globalSessionsResponse = page.waitForResponse(
     (response) =>
@@ -22,21 +22,31 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
     page.getByRole("heading", { name: "Agent sessions" }),
   ).toBeVisible();
   await expect(
-    page.getByText("No WTS-managed agent sessions yet."),
+    page.getByText("No agent sessions are visible."),
   ).toBeVisible();
-  await expect(page.getByText("Not measured yet")).toBeVisible();
+  // The time summary KPIs render before any measurement exists; the multiplier
+  // detail copy differs between machines with and without observed agent work.
+  const timeSummary = page.locator('[data-ui="activity.kpis"]');
+  await expect(timeSummary.getByText("Your active time")).toBeVisible();
+  await expect(timeSummary.getByText("Agent active time")).toBeVisible();
+  await expect(timeSummary.getByText("Agent multiplier")).toBeVisible();
 
   await page.goto("/sessions/new");
 
   const create = page.getByRole("dialog", { name: "New workspace" });
   await create
     .locator("label")
-    .filter({ hasText: "Repository set" })
+    .filter({ hasText: "Choose local repositories directly" })
     .click();
-  await create
-    .getByRole("textbox", { name: "Repositories" })
-    .fill("wts-ui");
-  await create.getByRole("button", { name: /Review repositories/i }).click();
+  // The repositories source picks from repositories discovered under the
+  // trusted root; the self-host runtime snapshots this repository as "wts-ui".
+  const repositoryPicker = create.getByRole("combobox", {
+    name: "Repository to add",
+  });
+  await repositoryPicker.click();
+  await create.getByRole("option", { name: /wts-ui/ }).click();
+  await create.getByRole("button", { name: "Add repository" }).click();
+  await create.getByRole("button", { name: "Review repositories" }).click();
   await expect(
     create.getByRole("checkbox", { name: "Include wts-ui" }),
   ).toBeChecked();
@@ -44,7 +54,9 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
     timeout: 30_000,
   });
 
-  const planHeading = create.getByRole("heading", { name: "Workspace plan" });
+  const planHeading = create.getByRole("heading", {
+    name: "Does this plan match the task?",
+  });
   const reviewPlan = create.getByRole("button", { name: /Review plan/i });
   const [runtimeAnalysisResponse] = await Promise.all([
     page.waitForResponse(
@@ -89,7 +101,8 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
   await expect(
     page.getByRole("table", { name: "Workspace creation effects" }),
   ).toBeVisible();
-  await page.getByRole("button", { name: "Create workspace" }).click();
+  // The setup review and the dialog footer both offer the primary action.
+  await page.getByRole("button", { name: "Create workspace" }).first().click();
   const workspaceFacts = page.getByRole("region", {
     name: "Workspace facts",
   });
@@ -97,10 +110,16 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
     { timeout: 120_000 },
   );
 
-  await page.getByRole("tab", { name: "Verification" }).click();
+  await page.getByRole("tab", { name: "Verify" }).click();
   await expect(
-    page.getByRole("region", { name: "No agent findings yet" }),
+    page.getByRole("region", { name: "Not run" }),
   ).toBeVisible();
+  // The agent-report section lives in the collapsed evidence disclosure.
+  await page.getByText("Evidence and history", { exact: true }).click();
+  const emptyReport = page.getByRole("region", {
+    name: "No agent findings yet",
+  });
+  await expect(emptyReport).toBeVisible();
   const evidencePath = await page
     .getByText("Evidence stays local at")
     .locator("code")
@@ -254,20 +273,19 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
     "utf8",
   );
 
-  const emptyReport = page.getByRole("region", {
-    name: "No agent findings yet",
-  });
   await emptyReport
     .getByRole("button", { name: "Refresh findings" })
     .click();
-  const report = page.getByRole("region", { name: "Workspace flow map" });
+  const report = page.locator('[data-ui="verification.agent-report"]');
+  // Flow behavior and proposed checks live in collapsed disclosures.
+  await report.getByText("System behavior (agent-reported)", { exact: true }).click();
   await expect(
     report.getByText("WTS improves and verifies WTS"),
   ).toBeVisible();
   await expect(
     report.getByLabel("Workspace analysis coverage"),
   ).toContainText("complete · 1/1 reviewed");
-  await report.getByRole("tab", { name: /^Coverage \d+$/ }).click();
+  await report.getByText("Suggested checks", { exact: true }).click();
   await expect(report.getByText("Repository accounting")).toBeVisible();
   await expect(
     report.getByText("npm test --silent", { exact: true }),
@@ -279,15 +297,27 @@ test("uses WTS to create and verify a workspace for WTS", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "Not run" })).toBeVisible();
 
   await page.getByRole("button", { name: "Run all" }).click();
-  const promotedCheck = page
-    .locator("details")
-    .filter({ hasText: "Agent-proposed WTS JavaScript contract suite" });
-  await expect(promotedCheck.getByText("Passed", { exact: true })).toBeVisible({
-    timeout: 12 * 60_000,
-  });
+  // Poll the trusted result only while the run can still make progress.
+  // A terminal failure must reach the assertions without a 30-minute wait.
+  const resultPath = join(evidencePath, "verification-result.json");
+  await expect
+    .poll(
+      async () => {
+        try {
+          const persisted = JSON.parse(await readFile(resultPath, "utf8")) as {
+            status?: string;
+          };
+          return persisted.status ?? "running";
+        } catch {
+          return "running";
+        }
+      },
+      { timeout: 30 * 60_000 },
+    )
+    .toMatch(/^(passed|failed|blocked|cancelled)$/);
 
   const result = JSON.parse(
-    await readFile(join(evidencePath, "verification-result.json"), "utf8"),
+    await readFile(resultPath, "utf8"),
   ) as {
     planRevision: number;
     status: string;

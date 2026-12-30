@@ -21,9 +21,12 @@ Every scenario follows the same observable lifecycle:
 
 ## Run the deterministic reference flow
 
-From the WTS repository root:
+Install `graphifyy==0.9.137` in a Python 3.12 virtual environment.
+Activate the environment before you run the lab. Run these commands
+from the WTS repository root:
 
 ```bash
+bash scripts/check-graphify.sh
 cargo run -p wts-app --example fullstack_lab
 ```
 

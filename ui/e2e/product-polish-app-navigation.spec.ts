@@ -40,3 +40,28 @@ test("the app sections sit flush in the top bar and underline the current sectio
     await saveEvidence(page, testInfo, fixture);
   }
 });
+
+for (const theme of ["light", "dark"] as const) {
+  test(`Spaces lane accents match their status in ${theme} mode`, async ({ page, productOrigin }) => {
+    await mountProduct(page, productOrigin, { theme });
+    const lanes = page.locator('[data-ui^="spaces.lane."] > header');
+    await expect(lanes).toHaveCount(4);
+    const accents = await lanes.evaluateAll(headers => headers.map(header => {
+      const art = header.querySelector("svg[aria-hidden=true]")!;
+      const dot = header.querySelector("[data-state]")!;
+      const count = header.querySelector("[aria-label$=' items']")!;
+      return {
+        ink: getComputedStyle(art).color,
+        status: getComputedStyle(dot).backgroundColor,
+        gap: art.getBoundingClientRect().left - count.getBoundingClientRect().right,
+        pointer: getComputedStyle(art).pointerEvents,
+      };
+    }));
+    expect(new Set(accents.map(item => item.ink)).size).toBe(4);
+    for (const accent of accents) {
+      expect(accent.ink).toBe(accent.status);
+      expect(accent.gap).toBeGreaterThan(0);
+      expect(accent.pointer).toBe("none");
+    }
+  });
+}
