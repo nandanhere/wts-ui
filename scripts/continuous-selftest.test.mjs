@@ -660,17 +660,35 @@ test("each nightly suite can run after an earlier test failure and keeps separat
   assert.match(steps.find(step => step.startsWith("Upload self-host")), /artifacts\/browser/);
 });
 
-test("SonarQube rejects missing settings without printing credentials", async () => {
+test("SonarQube skips only an unconfigured scan and never prints credentials", async t => {
   const workflow = await readProjectFile(".github/workflows/sonarqube.yml");
   const script = workflow.split("<<'NODE'\n")[1].split("\n          NODE")[0];
-  for (const [token, host, status] of [
-    ["", "", 1], ["", "https://example.org", 1], ["test-token", "host", 1],
-    ["test-token", "https://user:pwd@example.org", 1], ["test-token", "https://example.org", 0],
+  const directory = await mkdtemp(join(tmpdir(), "wts-sonar-"));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const output = join(directory, "output");
+  for (const [token, host, status, enabled] of [
+    ["", "", 0, false],
+    ["", "https://example.org", 1, false],
+    ["test-token", "", 1, false],
+    [" ", " ", 1, false],
+    ["test-token", "host", 1, false],
+    ["test-token", "ftp://example.org", 1, false],
+    ["test-token", "https://user:pwd@example.org", 1, false],
+    ["test-token", "https://example.org", 0, true],
+    ["test-token", "http://example.org:9000", 0, true],
   ]) {
+    await writeFile(output, "");
     const result = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-      encoding: "utf8", env: { SONAR_TOKEN: token, SONAR_HOST_URL: host },
+      encoding: "utf8", env: { SONAR_TOKEN: token, SONAR_HOST_URL: host, GITHUB_OUTPUT: output },
     });
     assert.equal(result.status, status, result.stderr);
+    assert.equal(await readFile(output, "utf8"), enabled ? "enabled=true\n" : "");
     assert.doesNotMatch(result.stderr + result.stdout, /test-token|user:pwd/);
+    if (!token && !host) assert.match(result.stdout, /::notice::.*skipped/i);
+  }
+  assert.match(workflow, /Validate SonarQube configuration\s+id: config/);
+  for (const name of ["Check out WTS", "SonarQube scan"]) {
+    const step = workflow.split("- name: " + name)[1].split("- name:")[0];
+    assert.ok(step.includes("if: steps.config.outputs.enabled == 'true'"));
   }
 });

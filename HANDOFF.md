@@ -1,10 +1,11 @@
 # Handoff — stabilization branch `fix/wts-stabilization`
 
-Updated 29 December 2026. [PR #2](https://github.com/nandanhere/wts-ui/pull/2)
+Updated 30 December 2026. [PR #2](https://github.com/nandanhere/wts-ui/pull/2)
 is open. The branch includes the workspace restore change in `14e4df2`
-and the CI changes through `384d6dc`. The SonarQube job received empty
-values for both `SONAR_TOKEN` and `SONAR_HOST_URL`. Configure the two
-Actions secrets before you repeat the scan.
+and the browser fixture changes through `77a4be0`. SonarQube is optional.
+Set both `SONAR_TOKEN` and `SONAR_HOST_URL` in GitHub Actions to enable
+the scan. If both secrets are absent, the workflow reports a skipped scan.
+If only one secret is present, configuration validation fails.
 
 The runtime now transfers each port reservation to the service that owns
 it. Startup errors and cancellation stop earlier children and release
@@ -254,8 +255,8 @@ require a listener, so the two repeat runs remain open.
 ## Before merge
 
 1. Check the Linux and macOS results on the latest PR commit. Confirm
-   that the cancellation and partial startup tests pass. Check the
-   SonarQube result after you configure the secrets.
+   that the cancellation and partial startup tests pass. If SonarQube is
+   configured, check the scan result.
 2. Run `npm --prefix ui run test:e2e:selfhost` twice in succession.
    Investigate any failure and retain the sanitized evidence.
 3. Run the real-workspace WebKit audit against a local `wtsd`.

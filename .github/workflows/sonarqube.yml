@@ -21,17 +21,18 @@ jobs:
     timeout-minutes: 20
 
     steps:
-      - name: Check out WTS
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-
       - name: Validate SonarQube configuration
+        id: config
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
           SONAR_HOST_URL: ${{ secrets.SONAR_HOST_URL }}
         run: |
           node --input-type=module <<'NODE'
+          import { appendFileSync } from "node:fs";
+          if (!process.env.SONAR_TOKEN && !process.env.SONAR_HOST_URL) {
+            console.log("::notice::SonarQube scan skipped. Set SONAR_TOKEN and SONAR_HOST_URL to enable it.");
+            process.exit(0);
+          }
           if (!process.env.SONAR_TOKEN?.trim()) {
             console.error("::error::Set the SONAR_TOKEN Actions secret for this repository.");
             process.exitCode = 1;
@@ -41,9 +42,17 @@ jobs:
             console.error("::error::Set SONAR_HOST_URL to the full HTTP or HTTPS server URL without credentials.");
             process.exitCode = 1;
           }
+          if (!process.exitCode) appendFileSync(process.env.GITHUB_OUTPUT, "enabled=true\n");
           NODE
 
+      - name: Check out WTS
+        if: steps.config.outputs.enabled == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
       - name: SonarQube scan
+        if: steps.config.outputs.enabled == 'true'
         uses: SonarSource/sonarqube-scan-action@df8fcbf68e4d0aa897a60b23717c13dec6bfe079 # v9.0.0
         env:
           SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
