@@ -4817,6 +4817,20 @@ export function LocalWorkspace({
             return (
               <WorkspaceLaneDropTarget key={lane} lane={lane}>
                 <header className={styles.laneHeader} data-tone={detail.tone}>
+                  <svg
+                    className={styles.laneBranch}
+                    viewBox="0 0 108 40"
+                    aria-hidden="true"
+                    focusable="false"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="1.6"
+                  >
+                    <path d="M0 28H108M26 28C50 28 42 12 66 12H108" />
+                    <circle cx="26" cy="28" r="3.5" />
+                    <circle cx="68" cy="12" r="3.5" />
+                    <circle cx="91" cy="28" r="3.5" />
+                  </svg>
                   <span>
                     <StateDot state={lane} />
                     <h2 id={laneHeadingId}>{detail.label}</h2>
