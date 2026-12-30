@@ -68,6 +68,7 @@ export async function mountAttention(page: Page, origin: string, theme: "light" 
     if (path === "/api/v1/workspaces") return json(route, { workspaceRootId: "root_local", workspaceRootDisplayPath: "/fixture/attention", workspaces });
     if (path === "/api/v1/setup") return json(route, setupFixture());
     if (path === "/api/v1/repositories") return json(route, repositoryCatalogFixture());
+    if (path === "/api/v1/agent-models") return json(route, { providers: [], reviewSkills: [], raptikSkillLoaded: false });
     if (path === "/api/v1/agent-sessions") return json(route, { schemaVersion: 1, sessions: [] });
     if (path === "/api/v1/agent-conversations") return json(route, { schemaVersion: 1, conversations });
     const chat = path.match(/^\/api\/v1\/agent-conversations\/([^/]+)$/)?.[1];
@@ -103,6 +104,7 @@ export async function mountAttention(page: Page, origin: string, theme: "light" 
         if (gitlabFailure && workspace.workspaceId === ids[3]) return json(route, { error: { code: "fixture_offline", message: "The GitLab fixture is offline.", retryable: true } }, 503);
         return json(route, { schemaVersion: 1, state: "fresh", fetchedAtUnixMs: now, detail: "Current fixture data.", mergeRequests: workspace.workspaceId === ids[3] ? [{ id: "mr-16", repositoryId: "repo_orders", iid: 16, projectPath: "billing/orders-api", webUrl: "https://gitlab.example.test/billing/orders-api/-/merge_requests/16", title: "Preserve retry receipts", sourceBranch: materialization(workspace).branchName, targetBranch: "main", authorUsername: "sam", updatedAt: new Date(now).toISOString(), draft: false, status: "open" }] : [] });
       }
+      if (suffix === "/code-review") return json(route, null);
       if (suffix === "/review/threads") return json(route, { workspaceId: workspace.workspaceId, threads: [] });
       if (suffix === "/integrations/gitlab") return json(route, { schemaVersion: 1, cliState: "ready", accounts: [{ host: "gitlab.example.test", state: "signedIn", username: "sam" }], detail: "Fixture account." });
       if (suffix === "/repositories/repo_orders/diff") return json(route, localDiff(workspace.workspaceId, "repo_orders"));

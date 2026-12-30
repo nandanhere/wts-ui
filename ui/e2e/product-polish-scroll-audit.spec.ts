@@ -1,6 +1,6 @@
 import { ORDERS, REPORTING, expect, mountProduct, saveEvidence, screenshot, test, type CodeReviewFixture } from "./fixtures/productPolish";
 import { repositoryCatalogFixture } from "./fixtures/productPolishData";
-import { expectScrollable } from "./fixtures/scrollAudit";
+import { expectScrollable, findStuckScrollers } from "./fixtures/scrollAudit";
 
 // Each screen must let the user reach all of its content. Run this file in WebKit, the engine of the macOS app.
 const oid = (letter: string) => letter.repeat(40);
@@ -54,7 +54,7 @@ test("every main screen lets the user scroll to all of its content", async ({ pa
     expect(metrics.card, "The AI review is taller than the old 380 px cap.").toBeGreaterThan(380);
     expect(metrics.diff, "The diff keeps the full height of the view.").toBeGreaterThanOrEqual(metrics.view - 1);
     expect(metrics.scroll).toBeGreaterThan(metrics.view);
-+    await view.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
+    await view.evaluate((element) => element.scrollTo({ top: element.scrollHeight }));
     await expect(page.getByRole("combobox", { name: "Code comparison" })).toBeInViewport();
 
     await bar.getByRole("tab", { name: /^Conversations/ }).click();
@@ -67,7 +67,10 @@ test("every main screen lets the user scroll to all of its content", async ({ pa
       await expectScrollable(page, `Workspace tab ${tab}`);
     }
 
+    // Let the Plans requests finish before WebKit unloads this workspace.
+    await page.waitForLoadState("networkidle");
     await page.goto(`${productOrigin}/sessions/${REPORTING}`);
+    await page.waitForLoadState("networkidle");
     await expectScrollable(page, "Second workspace");
 
     await page.getByRole("button", { name: "Open Spaces", exact: true }).click();
@@ -192,4 +195,14 @@ test("a ready card shows a short start action that blends into the card", async 
   } finally {
     await saveEvidence(page, testInfo, fixture);
   }
+});
+
+
+test("the wheel audit checks lanes at either scroll boundary", async ({ page }) => {
+  await page.setContent('<div data-ui="lane" style="overflow:auto;height:100px"><div style="height:400px"></div></div>');
+  const lane = page.locator('[data-ui="lane"]');
+  await lane.evaluate(element => { element.scrollTop = element.scrollHeight; });
+  await expectScrollable(page, "Lane at the bottom");
+  await lane.evaluate(element => element.addEventListener("wheel", event => event.preventDefault(), { passive: false }));
+  expect(await findStuckScrollers(page)).toEqual(["lane"]);
 });

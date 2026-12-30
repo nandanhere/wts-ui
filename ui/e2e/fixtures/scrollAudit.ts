@@ -61,9 +61,7 @@ export async function findStuckScrollers(page: Page): Promise<string[]> {
       if (!scrolls(style.overflowY) || element.scrollHeight - element.clientHeight < 24) return [];
       if (rect.height < 40 || rect.bottom <= 0 || rect.top >= window.innerHeight || element.closest("[aria-hidden='true'], [hidden]")) return [];
       element.setAttribute("data-scroll-audit", String(index));
-      const top = Math.max(rect.top, 0);
-      const bottom = Math.min(rect.bottom, window.innerHeight);
-      return [{ id: String(index), x: rect.left + rect.width / 2, y: top + (bottom - top) / 2, name: element.getAttribute("data-ui") ?? element.getAttribute("data-testid") ?? element.className }];
+      return [{ id: String(index), name: element.getAttribute("data-ui") ?? element.getAttribute("data-testid") ?? element.className }];
     });
   });
   const stuck: string[] = [];
@@ -71,9 +69,19 @@ export async function findStuckScrollers(page: Page): Promise<string[]> {
     const scroller = page.locator(`[data-scroll-audit="${candidate.id}"]`);
     // A nested scroller under the pointer can take the wheel first. Any movement in the subtree counts.
     const offsets = () => scroller.evaluate((element) => [element, ...element.querySelectorAll("*")].map((node) => node.scrollTop).join(","));
+    // Recompute the hit target after earlier probes have moved parent containers.
+    await scroller.scrollIntoViewIfNeeded();
+    const point = await scroller.evaluate(element => {
+      const rect = element.getBoundingClientRect();
+      return {
+        x: (Math.max(0, rect.left) + Math.min(innerWidth, rect.right)) / 2,
+        y: (Math.max(0, rect.top) + Math.min(innerHeight, rect.bottom)) / 2,
+        delta: element.scrollTop > (element.scrollHeight - element.clientHeight) / 2 ? -240 : 240,
+      };
+    });
     const before = await offsets();
-    await page.mouse.move(candidate.x, candidate.y);
-    await page.mouse.wheel(0, 240);
+    await page.mouse.move(point.x, point.y);
+    await page.mouse.wheel(0, point.delta);
     await expect.poll(offsets, { timeout: 1500 }).not.toBe(before).catch(() => stuck.push(String(candidate.name)));
     await scroller.evaluate((element) => { for (const node of [element, ...element.querySelectorAll("*")]) node.scrollTop = 0; });
   }
