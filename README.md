@@ -1,18 +1,31 @@
-# WTS
+<h1 align="center"><img src="./docs/images/wts.svg" width="100%" alt="WTS — One issue. One workspace."></h1>
 
-WTS is a local workspace supervisor for developers who work across several Git
-repositories. It creates one isolated, issue-scoped workspace with linked Git
-worktrees, opens the result in VS Code, and keeps review, verification, agents,
-and delivery status in one desktop application.
+<p align="center">
+  <a href="#start-from-source"><strong>Run WTS</strong></a> ·
+  <a href="#screens">Product tour</a> ·
+  <a href="./docs/how-to-use-wts.md">User guide</a> ·
+  <a href="#architecture">Architecture</a> ·
+  <a href="./CONTRIBUTING.md">Contribute</a>
+</p>
 
-WTS is local-first. Rust owns repository discovery, paths, Git operations,
-process launch, and persistent state. The React interface sends stable IDs and
-reviewed effect digests. It does not supply arbitrary paths, commands, or forge
-URLs as authority.
+**WTS is a local desktop app for changes that span Git repositories.**
+Pick an issue and the repositories it touches. WTS creates a linked worktree
+in each repository and opens them together in VS Code. You can switch issues
+without stashing the work you left behind.
 
-> **Project status:** WTS is an early preview. Use it with repositories that
-> have a backup and review each Git effect before you apply it. The macOS QA
-> build is ad-hoc signed. It is not notarized and is not a public release.
+> [!IMPORTANT]
+> **Early preview.** Back up your repositories and review each Git operation
+> before you approve it. The macOS QA build is ad-hoc signed and has no
+> notarization.
+
+## Screens
+
+![Workspace overview with linked repositories, a branch, and background agent tasks](./docs/images/workspace-overview.png)
+
+| [Spaces](./docs/images/spaces.png) | [Plans](./docs/images/workspace-plans.png) | [Changes](./docs/images/workspace-changes.png) |
+| :--- | :--- | :--- |
+| [![Workspace board](./docs/images/spaces.png)](./docs/images/spaces.png) | [![Plan with an implementation checklist](./docs/images/workspace-plans.png)](./docs/images/workspace-plans.png) | [![Code diff with line comments](./docs/images/workspace-changes.png)](./docs/images/workspace-changes.png) |
+| See which workspaces need a decision. | Review the plan and leave feedback on a line. | Inspect the diff before you run checks. |
 
 ## What WTS does
 
@@ -30,6 +43,10 @@ URLs as authority.
 - Lists direct GitHub review requests for repositories known to WTS.
 - Checks and installs signed local QA updates automatically. The user controls
   when WTS restarts.
+
+Rust handles repository discovery, paths, Git operations, process launch,
+and persistent state. The React interface sends stable IDs and reviewed
+effect digests. It cannot authorize an arbitrary path, command, or forge URL.
 
 WTS does not upload repository contents to a WTS service. Provider tools such
 as GitHub CLI, GitLab CLI, Jira MCP, OpenProject, ActivityWatch, and agent CLIs
@@ -49,27 +66,6 @@ have their own data and authentication boundaries.
 
 Read [How to use WTS](./docs/how-to-use-wts.md) for complete workflows and
 troubleshooting.
-
-## Screens
-
-The Spaces board tracks every workspace and its review state.
-
-![Spaces board](./docs/images/spaces.png)
-
-Each workspace pairs managed worktrees with a background task panel, so an
-agent works inside the reviewed boundary.
-
-![Workspace overview](./docs/images/workspace-overview.png)
-
-The Changes view reviews committed and working-tree changes with line
-comments, without modifying the files.
-
-![Changes review](./docs/images/workspace-changes.png)
-
-Plans render the workspace planning files, including diagrams, with
-line-scoped feedback for agents.
-
-![Plans](./docs/images/workspace-plans.png)
 
 ## Requirements
 
